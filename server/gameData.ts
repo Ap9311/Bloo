@@ -15,13 +15,20 @@ export interface LevelDefinition {
 
 export interface SkinDefinition {
   cid: number;
+  tier: number;
   name: string;
   cost: number;
   rarity: string;
+  maxHp: number;      // From 8 hits up to 100 hits on the 2000-coin Ultra skin
+  maxMp: number;      // Increased mana capacity per skin
+  bodyScale: number;  // Physical body growth & bulk multiplier (1.0x up to 1.55x)
+  killPower: number;  // Fireball size, speed, and piercing/blast killing power (1x up to 8x)
+  armorColor: string; // Custom body armor / aura color for each evolved body form
 }
 
 export interface GameDataBundle {
   link: string;
+  logoUrl: string;
   backgroundUrl: string;
   prices: { hp: number; mp: number; infiniteMap: number };
   skins: SkinDefinition[];
@@ -53,8 +60,8 @@ export interface GameDataBundle {
   levels: LevelDefinition[];
 }
 
-const m = 24; /* mage size */
-const cid = 2; /* default Red Mage */
+const m = 24; /* base mage sprite size */
+const cid = 2; /* default Huck Red Hood */
 const add = cid * 16;
 
 const slicedTiles: (number | [number, number, number, number, number, number])[] = [0];
@@ -64,22 +71,10 @@ for (let y = 0; y < 1024; y += 64) {
   }
 }
 
-export function getMageCyclesForCid(skinCid: number) {
-  const offset = skinCid * 16;
-  return {
-    idle: [1 + offset, 2 + offset, -2 - offset, -1 - offset, -2 - offset, 2 + offset],
-    walk: [10 + offset, 3 + offset, 4 + offset, 5 + offset],
-    jump: [6 + offset],
-    fall: [7 + offset],
-    wall: [-8 - offset],
-    fast_fall: [9 + offset],
-    shoot: [11 + offset],
-  };
-}
-
 export function getServerGameData(): GameDataBundle {
   return {
     link: "/assets/game/mage-sprite-8.png",
+    logoUrl: "/huck-logo.png",
     backgroundUrl: "/assets/game/bg.jpg",
     prices: {
       hp: 10,
@@ -87,14 +82,102 @@ export function getServerGameData(): GameDataBundle {
       infiniteMap: 5000,
     },
     skins: [
-      { cid: 2, name: "Crimson Mage", cost: 0, rarity: "Starter" },
-      { cid: 1, name: "Cobalt Mage", cost: 100, rarity: "Common" },
-      { cid: 7, name: "Emerald Mage", cost: 250, rarity: "Uncommon" },
-      { cid: 5, name: "Venom Lime Mage", cost: 500, rarity: "Rare" },
-      { cid: 4, name: "Frost Cyan Mage", cost: 800, rarity: "Epic" },
-      { cid: 3, name: "Mystic Magenta", cost: 1200, rarity: "Legendary" },
-      { cid: 6, name: "Shadow Phantom", cost: 1600, rarity: "Mythic" },
-      { cid: 0, name: "Ultra Void Archmage", cost: 2000, rarity: "ULTRA RARE" },
+      {
+        cid: 2,
+        tier: 0,
+        name: "Huck Scout",
+        cost: 0,
+        rarity: "Starter",
+        maxHp: 8,
+        maxMp: 8,
+        bodyScale: 1.0,
+        killPower: 1,
+        armorColor: "#ff2222",
+      },
+      {
+        cid: 1,
+        tier: 1,
+        name: "Cobalt Brawler",
+        cost: 100,
+        rarity: "Bulky I",
+        maxHp: 16,
+        maxMp: 10,
+        bodyScale: 1.1,
+        killPower: 2,
+        armorColor: "#2288ff",
+      },
+      {
+        cid: 7,
+        tier: 2,
+        name: "Emerald Crusher",
+        cost: 250,
+        rarity: "Bulky II",
+        maxHp: 25,
+        maxMp: 12,
+        bodyScale: 1.18,
+        killPower: 3,
+        armorColor: "#22dd55",
+      },
+      {
+        cid: 5,
+        tier: 3,
+        name: "Venom Brute",
+        cost: 500,
+        rarity: "Heavy III",
+        maxHp: 38,
+        maxMp: 14,
+        bodyScale: 1.25,
+        killPower: 4,
+        armorColor: "#aaff00",
+      },
+      {
+        cid: 4,
+        tier: 4,
+        name: "Frost Goliath",
+        cost: 800,
+        rarity: "Colossus IV",
+        maxHp: 52,
+        maxMp: 16,
+        bodyScale: 1.32,
+        killPower: 5,
+        armorColor: "#00ffff",
+      },
+      {
+        cid: 3,
+        tier: 5,
+        name: "Warlord Juggernaut",
+        cost: 1200,
+        rarity: "Warlord V",
+        maxHp: 70,
+        maxMp: 20,
+        bodyScale: 1.4,
+        killPower: 6,
+        armorColor: "#ff00ff",
+      },
+      {
+        cid: 6,
+        tier: 6,
+        name: "Obsidian Behemoth",
+        cost: 1600,
+        rarity: "Mythic VI",
+        maxHp: 85,
+        maxMp: 24,
+        bodyScale: 1.48,
+        killPower: 7,
+        armorColor: "#cccccc",
+      },
+      {
+        cid: 0,
+        tier: 7,
+        name: "ULTRA TITAN HUCK",
+        cost: 2000,
+        rarity: "ULTRA 100-HP",
+        maxHp: 100,
+        maxMp: 32,
+        bodyScale: 1.56,
+        killPower: 10,
+        armorColor: "#ffd700",
+      },
     ],
     minimapColors: {
       0: "rgba(0,0,0,0)",

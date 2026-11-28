@@ -10,6 +10,8 @@ import type {
 } from "../../server/gameData";
 import { generateInfiniteLevel } from "./infiniteMap";
 import {
+  getPermanentDeviceFingerprint,
+  hydrateFromIndexedDB,
   loadOfflineSave,
   type OfflineSaveState,
   writeOfflineSave,
@@ -30,15 +32,12 @@ function getMageCycles(skinCid: number) {
 }
 
 /**
- * Bootstraps the exact Mage Game inside the given stage and canvas elements
- * using the server/offline GameDataBundle. Preserves the exact retro style,
- * physics, controls, and UI while adding all 6 offline features:
- * 1. 100% Local Offline Sprites & Background
- * 2. Automatic Offline Save System (coins, HP, MP, unlocked levels, skins, infinite mode)
- * 3. Full Campaign Levels 1, 2, 3
- * 4. Retro 8-Bit Chiptune Music & Sound Effects (Web Audio API)
- * 5. 8 Unlockable Mage Skins (100 coins to 2000 coins Ultra Rare) + 5000 Coins Infinite Map
- * 6. Retro Pause / Stats / Offline Install / APK Guide inside the Info (?) & Shop panels
+ * Bootstraps "Huck" inside the given stage and canvas elements.
+ * Preserves the exact retro style, physics, controls, and UI while adding:
+ * - Evolving Bulky Hero Bodies for each skin tier (shoulder armor, horned crests, heavy gauntlets, glowing battle aura, and larger physical scale from 1.0x up to 1.56x)
+ * - Scaling Heart / Armor HP per skin (from 8 hits up to 100 hits on the 2,000-coin ULTRA TITAN HUCK skin)
+ * - Scaling Killing Power per skin (1x up to 10x: larger, faster, piercing/explosive energy fireballs)
+ * - Permanent IP-independent Hardware Device Fingerprint ID (`HUCK-DEV-...`) saving all levels, coins, skins, and stages in both localStorage and IndexedDB
  */
 export function startMageGame(
   stage: HTMLDivElement,
@@ -48,7 +47,9 @@ export function startMageGame(
 ): () => void {
   const ctx = c.getContext("2d")!;
 
+  const deviceFingerprint = getPermanentDeviceFingerprint();
   const saveState: OfflineSaveState = loadOfflineSave();
+  saveState.deviceId = deviceFingerprint;
   const sound = new RetroSoundEngine(saveState.muted);
 
   let GAME_SCALE = 1;
@@ -156,27 +157,39 @@ export function startMageGame(
 
   /* <Game loop> */
 
-  let map: any, mage: any;
-  let coins: any[] = [],
-    coin_ref: any;
-  let enemies: any[] = [];
-  let mana = saveState.mana;
-  let health = saveState.health;
-  let coin_counter = saveState.coins;
-  let level = saveState.level || 1;
-  const use_joystick = true;
-  let paused = false;
-  let minimap: any, joystick: any;
-
   const link = serverData.link;
   const prices = serverData.prices;
   const skins: SkinDefinition[] = serverData.skins;
   const minimap_colors: Record<string | number, string> =
     serverData.minimapColors;
 
+  const getActiveSkin = (): SkinDefinition => {
+    return (
+      skins.find((s) => s.cid === saveState.activeSkinCid) || skins[0]
+    );
+  };
+
+  let currentSkin: SkinDefinition = getActiveSkin();
+  let max_health = currentSkin.maxHp;
+  let max_mana = currentSkin.maxMp;
+
+  let map: any, mage: any;
+  let coins: any[] = [],
+    coin_ref: any;
+  let enemies: any[] = [];
+  let mana =
+    saveState.mana > 0 ? Math.min(saveState.mana, max_mana) : max_mana;
+  let health =
+    saveState.health > 0 ? Math.min(saveState.health, max_health) : max_health;
+  let coin_counter = saveState.coins;
+  let level = saveState.level || 1;
+  const use_joystick = true;
+  let paused = false;
+  let minimap: any, joystick: any;
+
   const data = {
     tiles: serverData.tiles,
-    mage: getMageCycles(saveState.activeSkinCid),
+    mage: getMageCycles(currentSkin.cid),
     coin: serverData.coin,
     bullet: serverData.bullet,
     questionmark: serverData.questionmark,
@@ -192,9 +205,12 @@ export function startMageGame(
   };
 
   const persistProgress = () => {
+    saveState.deviceId = deviceFingerprint;
     saveState.coins = coin_counter;
     saveState.health = Math.max(0, health);
+    saveState.maxHealth = max_health;
     saveState.mana = Math.max(0, mana);
+    saveState.maxMana = max_mana;
     saveState.level = level;
     writeOfflineSave(saveState);
   };
@@ -380,12 +396,12 @@ export function startMageGame(
 
   /* </Coin display> */
 
-  /* <Info & Retro Pause / Stats / Offline Menu display> */
+  /* <Info & Huck Retro Stats / Device Fingerprint / Offline Menu display> */
 
   const info_panel = new Element({
-    width: "250px",
-    height: "225px",
-    background: "rgba(255,255,255,0.85)",
+    width: "260px",
+    height: "242px",
+    background: "rgba(255,255,255,0.88)",
     borderRadius: "15px",
     position: "absolute",
     left: "50%",
@@ -395,7 +411,7 @@ export function startMageGame(
     padding: "12px",
     color: "#000",
     fontFamily: "monospace",
-    fontSize: "11px",
+    fontSize: "10px",
     border: "2px solid #000",
   });
 
@@ -419,51 +435,74 @@ export function startMageGame(
   });
 
   const info_content = new Element({
-    width: "222px",
-    height: "195px",
+    width: "234px",
+    height: "215px",
     position: "absolute",
     left: "12px",
-    top: "12px",
+    top: "10px",
   });
   info_panel.appendChild(info_content);
   info_panel.appendChild(info_exit);
 
   const renderInfoPanel = () => {
-    const activeSkin =
-      skins.find((s) => s.cid === saveState.activeSkinCid) || skins[0];
+    const activeSkin = getActiveSkin();
     const modeLabel = saveState.infiniteModeActive
       ? "INFINITE FLOOR #" + saveState.infiniteFloor
       : "CAMPAIGN LEVEL " + level + "/" + data.levels.length;
 
     info_content.div.innerHTML = "";
 
+    const headerRow = document.createElement("div");
+    headerRow.style.display = "flex";
+    headerRow.style.alignItems = "center";
+    headerRow.style.gap = "6px";
+    headerRow.style.marginBottom = "5px";
+
+    const logoImg = document.createElement("img");
+    logoImg.src = serverData.logoUrl || "/huck-logo.png";
+    logoImg.style.width = "24px";
+    logoImg.style.height = "24px";
+    logoImg.style.borderRadius = "4px";
+    logoImg.style.imageRendering = "pixelated";
+    headerRow.appendChild(logoImg);
+
     const title = document.createElement("div");
     title.style.fontWeight = "bold";
     title.style.fontSize = "12px";
-    title.style.marginBottom = "6px";
-    title.textContent = "MAGE STATS & OFFLINE MENU";
-    info_content.div.appendChild(title);
+    title.textContent = "HUCK - OFFLINE VAULT";
+    headerRow.appendChild(title);
+    info_content.div.appendChild(headerRow);
 
     const statsBox = document.createElement("div");
-    statsBox.style.background = "rgba(0,0,0,0.8)";
+    statsBox.style.background = "rgba(0,0,0,0.85)";
     statsBox.style.color = "#0f0";
     statsBox.style.padding = "6px";
     statsBox.style.borderRadius = "6px";
-    statsBox.style.lineHeight = "15px";
-    statsBox.style.marginBottom = "8px";
+    statsBox.style.lineHeight = "14px";
+    statsBox.style.marginBottom = "6px";
     statsBox.innerHTML =
-      "MODE: " +
+      "DEVICE ID: <span style='color:#ff0'>" +
+      deviceFingerprint +
+      "</span>" +
+      "<br/>STAGE: " +
       modeLabel +
-      "<br/>SKIN: " +
+      "<br/>HERO BODY: " +
       activeSkin.name +
       " (" +
-      activeSkin.rarity +
-      ")" +
-      "<br/>ENEMIES DEFEATED: " +
+      Math.round(activeSkin.bodyScale * 100) +
+      "% BULK)" +
+      "<br/>HEART ARMOR: " +
+      health +
+      "/" +
+      max_health +
+      " HP | KILL PWR: " +
+      activeSkin.killPower +
+      "x" +
+      "<br/>KILLS: " +
       saveState.totalKills +
-      "<br/>BEST COINS: " +
+      " | BEST COINS: " +
       saveState.bestCoins +
-      " | MAX INF: #" +
+      " | INF: #" +
       saveState.highestInfiniteFloor;
     info_content.div.appendChild(statsBox);
 
@@ -502,7 +541,7 @@ export function startMageGame(
     );
 
     btnGrid.appendChild(
-      makeRetroBtn("RESTART FLOOR", "#a50", () => {
+      makeRetroBtn("RESTART STAGE", "#a50", () => {
         info_panel.remove();
         resume();
         if (saveState.infiniteModeActive) {
@@ -519,7 +558,7 @@ export function startMageGame(
           onTriggerInstall();
         } else {
           toast.makeToast(
-            "Use browser menu -> 'Add to Home Screen' / 'Install App' for offline APK mode!",
+            "Use browser menu -> 'Install App' / 'Add to Home Screen' for 100% offline play!",
             3000
           );
         }
@@ -551,10 +590,10 @@ export function startMageGame(
     info_content.div.appendChild(btnGrid);
 
     const tip = document.createElement("div");
-    tip.style.marginTop = "6px";
+    tip.style.marginTop = "5px";
     tip.style.fontSize = "9px";
-    tip.style.color = "#222";
-    tip.textContent = "Tap Coin top-right for Potions, Skins & Infinite Map!";
+    tip.style.color = "#111";
+    tip.textContent = "Saved permanently to Device ID (works 100% offline).";
     info_content.div.appendChild(tip);
   };
 
@@ -575,7 +614,7 @@ export function startMageGame(
   });
 
   questionmark.add_event_listener("click", function () {
-    toast.makeToast("Try to defeat all enemies!");
+    toast.makeToast("Huck - Defeat all enemies!");
     renderInfoPanel();
     info_panel.show();
     pause();
@@ -583,7 +622,7 @@ export function startMageGame(
 
   /* </Info display> */
 
-  /* <Stats> */
+  /* <Stats (Supports up to 100 Heart HP & 32 Mana with retro numeric badge)> */
 
   const mana_container = new Element({
     width: "96px",
@@ -616,10 +655,25 @@ export function startMageGame(
     backgroundImage: "url(" + link + ")",
     backgroundSize: "512px 512px",
   });
+  const mana_label = new Element({
+    width: "96px",
+    height: "12px",
+    left: "0",
+    top: "21px",
+    position: "absolute",
+    textAlign: "center",
+    fontFamily: "monospace",
+    fontSize: "9px",
+    fontWeight: "bold",
+    color: "#aef",
+    textShadow: "1px 1px 0 #000",
+    pointerEvents: "none",
+  });
 
   mana_container.appendChild(mana_left);
   mana_container.appendChild(mana_middle);
   mana_container.appendChild(mana_right);
+  mana_container.appendChild(mana_label);
 
   const health_container = new Element({
     width: "96px",
@@ -652,116 +706,162 @@ export function startMageGame(
     backgroundImage: "url(" + link + ")",
     backgroundSize: "512px 512px",
   });
+  const health_label = new Element({
+    width: "96px",
+    height: "12px",
+    left: "0",
+    top: "21px",
+    position: "absolute",
+    textAlign: "center",
+    fontFamily: "monospace",
+    fontSize: "9px",
+    fontWeight: "bold",
+    color: "#ff0",
+    textShadow: "1px 1px 0 #000",
+    pointerEvents: "none",
+  });
 
   health_container.appendChild(health_left);
   health_container.appendChild(health_middle);
   health_container.appendChild(health_right);
+  health_container.appendChild(health_label);
 
-  const set_mana = function (value: number /* 0-8 */) {
-    if (value === 0) {
+  const set_mana = function (currentVal: number) {
+    // Map currentVal..max_mana onto the 0..8 sprite bar steps
+    const scaled =
+      currentVal <= 0
+        ? 0
+        : Math.max(1, Math.min(8, Math.round((currentVal / max_mana) * 8)));
+    if (scaled === 0) {
       mana_left.div.style.backgroundPosition = "-96px -320px";
       mana_right.div.style.backgroundPosition = "-352px -320px";
       mana_middle.div.style.backgroundPosition = "-256px -320px";
     }
-    if (value === 1) {
+    if (scaled === 1) {
       mana_left.div.style.backgroundPosition = "-64px -320px";
       mana_right.div.style.backgroundPosition = "-352px -320px";
       mana_middle.div.style.backgroundPosition = "-256px -320px";
     }
-    if (value === 2) {
+    if (scaled === 2) {
       mana_left.div.style.backgroundPosition = "-32px -320px";
       mana_right.div.style.backgroundPosition = "-352px -320px";
       mana_middle.div.style.backgroundPosition = "-256px -320px";
     }
-    if (value === 3) {
+    if (scaled === 3) {
       mana_left.div.style.backgroundPosition = "-32px -320px";
       mana_right.div.style.backgroundPosition = "-352px -320px";
       mana_middle.div.style.backgroundPosition = "-224px -320px";
     }
-    if (value === 4) {
+    if (scaled === 4) {
       mana_left.div.style.backgroundPosition = "-32px -320px";
       mana_right.div.style.backgroundPosition = "-352px -320px";
       mana_middle.div.style.backgroundPosition = "-192px -320px";
     }
-    if (value === 5) {
+    if (scaled === 5) {
       mana_left.div.style.backgroundPosition = "-32px -320px";
       mana_right.div.style.backgroundPosition = "-352px -320px";
       mana_middle.div.style.backgroundPosition = "-160px -320px";
     }
-    if (value === 6) {
+    if (scaled === 6) {
       mana_left.div.style.backgroundPosition = "-32px -320px";
       mana_right.div.style.backgroundPosition = "-352px -320px";
       mana_middle.div.style.backgroundPosition = "-128px -320px";
     }
-    if (value === 7) {
+    if (scaled === 7) {
       mana_left.div.style.backgroundPosition = "-32px -320px";
       mana_right.div.style.backgroundPosition = "-320px -320px";
       mana_middle.div.style.backgroundPosition = "-128px -320px";
     }
-    if (value === 8) {
+    if (scaled === 8) {
       mana_left.div.style.backgroundPosition = "-32px -320px";
       mana_right.div.style.backgroundPosition = "-288px -320px";
       mana_middle.div.style.backgroundPosition = "-128px -320px";
     }
+    mana_label.text = Math.max(0, currentVal) + "/" + max_mana + " MP";
   };
 
-  const set_health = function (value: number /* 0-8 */) {
-    if (value === 0) {
+  const set_health = function (currentVal: number) {
+    // Map currentVal..max_health (up to 100 hits) onto the 0..8 sprite bar steps
+    const scaled =
+      currentVal <= 0
+        ? 0
+        : Math.max(1, Math.min(8, Math.round((currentVal / max_health) * 8)));
+    if (scaled === 0) {
       health_left.div.style.backgroundPosition = "-96px -352px";
       health_right.div.style.backgroundPosition = "-352px -352px";
       health_middle.div.style.backgroundPosition = "-256px -352px";
     }
-    if (value === 1) {
+    if (scaled === 1) {
       health_left.div.style.backgroundPosition = "-64px -352px";
       health_right.div.style.backgroundPosition = "-352px -352px";
       health_middle.div.style.backgroundPosition = "-256px -352px";
     }
-    if (value === 2) {
+    if (scaled === 2) {
       health_left.div.style.backgroundPosition = "-32px -352px";
       health_right.div.style.backgroundPosition = "-352px -352px";
       health_middle.div.style.backgroundPosition = "-256px -352px";
     }
-    if (value === 3) {
+    if (scaled === 3) {
       health_left.div.style.backgroundPosition = "-32px -352px";
       health_right.div.style.backgroundPosition = "-352px -352px";
       health_middle.div.style.backgroundPosition = "-224px -352px";
     }
-    if (value === 4) {
+    if (scaled === 4) {
       health_left.div.style.backgroundPosition = "-32px -352px";
       health_right.div.style.backgroundPosition = "-352px -352px";
       health_middle.div.style.backgroundPosition = "-192px -352px";
     }
-    if (value === 5) {
+    if (scaled === 5) {
       health_left.div.style.backgroundPosition = "-32px -352px";
       health_right.div.style.backgroundPosition = "-352px -352px";
       health_middle.div.style.backgroundPosition = "-160px -352px";
     }
-    if (value === 6) {
+    if (scaled === 6) {
       health_left.div.style.backgroundPosition = "-32px -352px";
       health_right.div.style.backgroundPosition = "-352px -352px";
       health_middle.div.style.backgroundPosition = "-128px -352px";
     }
-    if (value === 7) {
+    if (scaled === 7) {
       health_left.div.style.backgroundPosition = "-32px -352px";
       health_right.div.style.backgroundPosition = "-320px -352px";
       health_middle.div.style.backgroundPosition = "-128px -352px";
     }
-    if (value === 8) {
+    if (scaled === 8) {
       health_left.div.style.backgroundPosition = "-32px -352px";
       health_right.div.style.backgroundPosition = "-288px -352px";
       health_middle.div.style.backgroundPosition = "-128px -352px";
     }
+    health_label.text =
+      "♥ " + Math.max(0, currentVal) + "/" + max_health + " HP";
+  };
+
+  const applySkinAttributes = (sk: SkinDefinition, refillStats: boolean) => {
+    currentSkin = sk;
+    max_health = sk.maxHp;
+    max_mana = sk.maxMp;
+    if (refillStats) {
+      health = max_health;
+      mana = max_mana;
+    } else {
+      health = Math.min(max_health, Math.max(1, health));
+      mana = Math.min(max_mana, Math.max(1, mana));
+    }
+    data.mage = getMageCycles(sk.cid);
+    if (mage) {
+      mage.set_cycle(data.mage.idle);
+    }
+    update_stats();
   };
 
   const update_stats = function () {
     set_mana(mana);
     set_health(health);
     persistProgress();
-    if (health < 0) {
-      health = 8;
-      mana = 8;
+    if (health <= 0) {
+      health = max_health;
+      mana = max_mana;
       update_stats();
-      toast.makeToast("Game Over! Respawning...", 1200);
+      toast.makeToast("Heart Destroyed! Respawning with Full Armor...", 1400);
       setTimeout(function () {
         if (saveState.infiniteModeActive) {
           load_infinite_floor(saveState.infiniteFloor);
@@ -774,7 +874,7 @@ export function startMageGame(
 
   /* </Stats> */
 
-  /* <Shop (Original Retro Layout + Skins 100..2000 Coins + Infinite Map 5000 Coins)> */
+  /* <Shop (Potions + Evolving Bulky Skins 100..2000 Coins + Infinite Map 5000 Coins)> */
 
   function ScrollSelector(
     width: number,
@@ -856,11 +956,10 @@ export function startMageGame(
     resume();
   });
 
-  // Expanded height in the same translucent retro rounded container so potions, skins, and infinite map fit cleanly
   const shop_container = new Element({
-    width: "210px",
-    height: "265px",
-    background: "rgba(255,255,255,0.65)",
+    width: "220px",
+    height: "280px",
+    background: "rgba(255,255,255,0.7)",
     borderRadius: "20px",
     position: "absolute",
     left: "50%",
@@ -874,7 +973,7 @@ export function startMageGame(
     width: "110px",
     position: "absolute",
     left: "20px",
-    top: "15px",
+    top: "14px",
   });
 
   const shop_health_container = new Element({
@@ -882,15 +981,20 @@ export function startMageGame(
     width: "110px",
     position: "absolute",
     left: "20px",
-    top: "72px",
+    top: "70px",
   });
 
-  const mana_selector = ScrollSelector(50, 50, [1, 2, 3, 4, 5], function (v) {
-    mana_selector.remove();
-    shop_mana_container.appendChild(shop_mana_potion);
-    shop_mana_potion.text = v;
-    shop_mana_coin.text = v * prices.mp;
-  });
+  const mana_selector = ScrollSelector(
+    50,
+    50,
+    [1, 2, 3, 5, 10, 20],
+    function (v) {
+      mana_selector.remove();
+      shop_mana_container.appendChild(shop_mana_potion);
+      shop_mana_potion.text = v;
+      shop_mana_coin.text = v * prices.mp;
+    }
+  );
 
   const shop_mana_potion = new Element({
     width: "50px",
@@ -932,9 +1036,9 @@ export function startMageGame(
   shop_mana_coin.add_event_listener("click", function () {
     const cost = parseInt(shop_mana_coin.text);
     const amount = parseInt(shop_mana_potion.text);
-    if (coin_counter >= cost && mana <= 8 - amount) {
+    if (coin_counter >= cost && mana < max_mana) {
       coin_counter -= cost;
-      mana += amount;
+      mana = Math.min(max_mana, mana + amount);
       sound.playBuy();
       update_stats();
       updateCoinDisplay();
@@ -946,12 +1050,17 @@ export function startMageGame(
   shop_mana_container.appendChild(shop_mana_potion);
   shop_mana_container.appendChild(shop_mana_coin);
 
-  const health_selector = ScrollSelector(50, 50, [1, 2, 3], function (v) {
-    health_selector.remove();
-    shop_health_container.appendChild(shop_health_potion);
-    shop_health_potion.text = v;
-    shop_health_coin.text = v * prices.hp;
-  });
+  const health_selector = ScrollSelector(
+    50,
+    50,
+    [1, 2, 5, 10, 25, 50],
+    function (v) {
+      health_selector.remove();
+      shop_health_container.appendChild(shop_health_potion);
+      shop_health_potion.text = v;
+      shop_health_coin.text = v * prices.hp;
+    }
+  );
 
   const shop_health_potion = new Element({
     width: "50px",
@@ -993,60 +1102,61 @@ export function startMageGame(
   shop_health_coin.add_event_listener("click", function () {
     const cost = parseInt(shop_health_coin.text);
     const amount = parseInt(shop_health_potion.text);
-    if (coin_counter >= cost && health <= 8 - amount) {
+    if (coin_counter >= cost && health < max_health) {
       coin_counter -= cost;
-      health += amount;
+      health = Math.min(max_health, health + amount);
       sound.playBuy();
       update_stats();
       updateCoinDisplay();
     } else {
-      toast.makeToast("Need coins or health already full!");
+      toast.makeToast("Need coins or heart armor already full!");
     }
   });
 
   shop_health_container.appendChild(shop_health_potion);
   shop_health_container.appendChild(shop_health_coin);
 
-  /* Row 3 in Shop: Mage Skins Selector (100 coins to 2000 coins Ultra Rare) */
+  /* Row 3 in Shop: Evolving Hero Body Skin Selector (100 to 2000 Coins -> 100 HP & 10x Kill Power) */
   let selectedSkinIdx = Math.max(
     0,
     skins.findIndex((s) => s.cid === saveState.activeSkinCid)
   );
 
   const shop_skin_container = new Element({
-    height: "62px",
-    width: "175px",
+    height: "76px",
+    width: "184px",
     position: "absolute",
     left: "18px",
-    top: "128px",
+    top: "126px",
   });
 
-  // Preview icon of the selected mage skin from the sprite sheet (row = cid, col = 0)
-  const shop_skin_preview = new Element({
-    width: "44px",
-    height: "44px",
-    left: "0",
-    top: "0",
-    position: "absolute",
-    backgroundImage: "url(" + link + ")",
-    backgroundSize: "704px 704px",
-    backgroundColor: "rgba(0,0,0,0.25)",
-    borderRadius: "8px",
-    border: "1px solid #000",
-    cursor: "pointer",
-  });
+  // Canvas preview showing the evolved bulky hero body with shoulder armor, horns & aura
+  const skinPreviewCanvas = document.createElement("canvas");
+  skinPreviewCanvas.width = 48;
+  skinPreviewCanvas.height = 48;
+  skinPreviewCanvas.style.width = "48px";
+  skinPreviewCanvas.style.height = "48px";
+  skinPreviewCanvas.style.position = "absolute";
+  skinPreviewCanvas.style.left = "0";
+  skinPreviewCanvas.style.top = "0";
+  skinPreviewCanvas.style.background = "rgba(0,0,0,0.4)";
+  skinPreviewCanvas.style.borderRadius = "8px";
+  skinPreviewCanvas.style.border = "2px solid #000";
+  skinPreviewCanvas.style.cursor = "pointer";
+  skinPreviewCanvas.style.imageRendering = "pixelated";
 
-  // Tap preview to cycle through the 8 skins
-  shop_skin_preview.add_event_listener("click", function () {
+  skinPreviewCanvas.addEventListener("click", function () {
     selectedSkinIdx = (selectedSkinIdx + 1) % skins.length;
     refreshShopUI();
   });
 
+  shop_skin_container.div.appendChild(skinPreviewCanvas);
+
   const shop_skin_action = new Element({
     width: "50px",
     height: "50px",
-    left: "56px",
-    top: "-3px",
+    left: "58px",
+    top: "-1px",
     position: "absolute",
     backgroundImage: "url(" + link + ")",
     backgroundSize: "800px 800px",
@@ -1060,37 +1170,38 @@ export function startMageGame(
   });
 
   const shop_skin_next = new Element({
-    width: "48px",
-    height: "36px",
-    left: "114px",
-    top: "4px",
+    width: "58px",
+    height: "38px",
+    left: "118px",
+    top: "5px",
     position: "absolute",
-    background: "rgba(0,0,0,0.75)",
+    background: "rgba(0,0,0,0.8)",
     color: "#fff",
     borderRadius: "8px",
-    lineHeight: "36px",
+    lineHeight: "38px",
     textAlign: "center",
     fontFamily: "monospace",
     fontSize: "10px",
     fontWeight: "bold",
     cursor: "pointer",
   });
-  shop_skin_next.text = "SKIN >";
+  shop_skin_next.text = "BODY >";
   shop_skin_next.add_event_listener("click", function () {
     selectedSkinIdx = (selectedSkinIdx + 1) % skins.length;
     refreshShopUI();
   });
 
   const shop_skin_label = new Element({
-    width: "175px",
-    height: "16px",
+    width: "190px",
+    height: "28px",
     left: "0",
-    top: "45px",
+    top: "49px",
     position: "absolute",
     color: "#000",
     fontFamily: "monospace",
-    fontSize: "10px",
+    fontSize: "9px",
     fontWeight: "bold",
+    lineHeight: "12px",
     textAlign: "left",
   });
 
@@ -1099,40 +1210,53 @@ export function startMageGame(
     const isUnlocked = saveState.unlockedSkins.includes(sk.cid);
     if (isUnlocked) {
       saveState.activeSkinCid = sk.cid;
-      data.mage = getMageCycles(sk.cid);
-      if (mage) mage.set_cycle(data.mage.idle);
+      applySkinAttributes(sk, true);
       sound.playBuy();
       persistProgress();
       refreshShopUI();
-      toast.makeToast("Equipped " + sk.name + "!");
+      toast.makeToast(
+        "Equipped " +
+          sk.name +
+          " (" +
+          sk.maxHp +
+          " HP | " +
+          sk.killPower +
+          "x PWR)!"
+      );
     } else if (coin_counter >= sk.cost) {
       coin_counter -= sk.cost;
       saveState.unlockedSkins.push(sk.cid);
       saveState.activeSkinCid = sk.cid;
-      data.mage = getMageCycles(sk.cid);
-      if (mage) mage.set_cycle(data.mage.idle);
+      applySkinAttributes(sk, true);
       sound.playBuy();
       updateCoinDisplay();
       refreshShopUI();
-      toast.makeToast("Unlocked " + sk.name + " (" + sk.rarity + ")!");
+      toast.makeToast(
+        "Unlocked " +
+          sk.name +
+          "! Heart: " +
+          sk.maxHp +
+          " Hits | Power: " +
+          sk.killPower +
+          "x!"
+      );
     } else {
       toast.makeToast("Need " + sk.cost + " coins for " + sk.name + "!");
     }
   });
 
-  shop_skin_container.appendChild(shop_skin_preview);
   shop_skin_container.appendChild(shop_skin_action);
   shop_skin_container.appendChild(shop_skin_next);
   shop_skin_container.appendChild(shop_skin_label);
 
   /* Row 4 in Shop: 5000-Coin Infinite Procedural Map Unlock & Launch */
   const shop_infinite_btn = new Element({
-    width: "175px",
+    width: "184px",
     height: "44px",
     left: "18px",
-    top: "198px",
+    top: "212px",
     position: "absolute",
-    background: "rgba(0,0,0,0.85)",
+    background: "rgba(0,0,0,0.88)",
     color: "#ff0",
     borderRadius: "10px",
     border: "2px solid #000",
@@ -1183,14 +1307,156 @@ export function startMageGame(
     }
   });
 
+  /**
+   * Renders the evolved bulky hero body attachments (muscular shoulder pauldrons,
+   * chest plate, horned crown, heavy gauntlets, and titan energy aura) around the
+   * hero sprite on both the main game canvas and the shop preview canvas.
+   */
+  const drawHeroBodyAttachments = (
+    targetCtx: CanvasRenderingContext2D,
+    centerX: number,
+    centerY: number,
+    drawW: number,
+    drawH: number,
+    sk: SkinDefinition,
+    mirror: boolean
+  ) => {
+    const tier = sk.tier;
+    if (tier <= 0) return;
+
+    targetCtx.save();
+    const dir = mirror ? -1 : 1;
+
+    // Tier 3+: Outer Battle Aura
+    if (tier >= 3) {
+      targetCtx.strokeStyle = sk.armorColor;
+      targetCtx.lineWidth = tier >= 7 ? 2.5 : 1.5;
+      targetCtx.globalAlpha = tier >= 7 ? 0.85 : 0.55;
+      targetCtx.strokeRect(
+        centerX - drawW * 0.54,
+        centerY - drawH * 0.54,
+        drawW * 1.08,
+        drawH * 1.08
+      );
+      targetCtx.globalAlpha = 1;
+    }
+
+    // Tier 1+: Bulky Muscular Shoulder Pauldrons (wider body silhouette)
+    const pauldronW = Math.round(4 + tier * 1.1);
+    const pauldronH = Math.round(6 + tier * 0.9);
+    targetCtx.fillStyle = "#111";
+    targetCtx.fillRect(
+      centerX - drawW * 0.5 - pauldronW * 0.55,
+      centerY - drawH * 0.12,
+      pauldronW + 2,
+      pauldronH + 2
+    );
+    targetCtx.fillRect(
+      centerX + drawW * 0.5 - pauldronW * 0.45 - 2,
+      centerY - drawH * 0.12,
+      pauldronW + 2,
+      pauldronH + 2
+    );
+    targetCtx.fillStyle = sk.armorColor;
+    targetCtx.fillRect(
+      centerX - drawW * 0.5 - pauldronW * 0.55 + 1,
+      centerY - drawH * 0.12 + 1,
+      pauldronW,
+      pauldronH
+    );
+    targetCtx.fillRect(
+      centerX + drawW * 0.5 - pauldronW * 0.45 - 1,
+      centerY - drawH * 0.12 + 1,
+      pauldronW,
+      pauldronH
+    );
+
+    // Tier 2+: Heavy Power Gauntlets & Chest Armor Core
+    if (tier >= 2) {
+      targetCtx.fillStyle = "#fff";
+      targetCtx.fillRect(
+        centerX + dir * (drawW * 0.36),
+        centerY + 1,
+        4 + Math.floor(tier * 0.6),
+        4 + Math.floor(tier * 0.6)
+      );
+      // Chest reactor core
+      targetCtx.fillStyle = sk.armorColor;
+      targetCtx.fillRect(centerX - 3, centerY + 2, 6, 4);
+    }
+
+    // Tier 4+: Horned Battle Crest / Titan Crown on Hood
+    if (tier >= 4) {
+      const hornH = 4 + tier;
+      targetCtx.fillStyle = tier >= 7 ? "#ffd700" : sk.armorColor;
+      // Left horn
+      targetCtx.fillRect(
+        centerX - drawW * 0.35,
+        centerY - drawH * 0.5 - hornH * 0.6,
+        3,
+        hornH
+      );
+      // Right horn
+      targetCtx.fillRect(
+        centerX + drawW * 0.35 - 3,
+        centerY - drawH * 0.5 - hornH * 0.6,
+        3,
+        hornH
+      );
+      if (tier >= 6) {
+        // Center Titan Crown Spike
+        targetCtx.fillStyle = "#fff";
+        targetCtx.fillRect(
+          centerX - 2,
+          centerY - drawH * 0.5 - hornH * 0.85,
+          4,
+          hornH
+        );
+      }
+    }
+
+    targetCtx.restore();
+  };
+
+  const previewSheetImg = new Image();
+  previewSheetImg.src = link;
+  previewSheetImg.onload = () => {
+    refreshShopUI();
+  };
+
+  const renderSkinPreviewCanvas = (sk: SkinDefinition) => {
+    const pctx = skinPreviewCanvas.getContext("2d");
+    if (!pctx) return;
+    pctx.clearRect(0, 0, 48, 48);
+
+    const drawSize = Math.round(22 * sk.bodyScale);
+    const cx = 24;
+    const cy = 26;
+
+    if (previewSheetImg.complete && previewSheetImg.naturalWidth > 0) {
+      const sy = sk.cid * 64 + 1;
+      pctx.drawImage(
+        previewSheetImg,
+        1,
+        sy,
+        62,
+        62,
+        cx - drawSize / 2,
+        cy - drawSize / 2,
+        drawSize,
+        drawSize
+      );
+    }
+
+    drawHeroBodyAttachments(pctx, cx, cy, drawSize, drawSize, sk, false);
+  };
+
   const refreshShopUI = () => {
     const sk = skins[selectedSkinIdx];
     const isUnlocked = saveState.unlockedSkins.includes(sk.cid);
     const isEquipped = saveState.activeSkinCid === sk.cid;
 
-    // Each row in mage-sprite-8.png is 64px in a 1024px sheet; scaled to 704px -> 44px per cell
-    const rowY = -sk.cid * 44;
-    shop_skin_preview.div.style.backgroundPosition = "0px " + rowY + "px";
+    renderSkinPreviewCanvas(sk);
 
     if (isEquipped) {
       shop_skin_action.text = "ON";
@@ -1200,7 +1466,15 @@ export function startMageGame(
       shop_skin_action.text = sk.cost;
     }
 
-    shop_skin_label.text = sk.name + " [" + sk.rarity + "]";
+    shop_skin_label.text =
+      sk.name +
+      " [" +
+      Math.round(sk.bodyScale * 100) +
+      "% BULK]<br/>♥ " +
+      sk.maxHp +
+      " Hits | ⚔ " +
+      sk.killPower +
+      "x Kill Power";
 
     if (!saveState.infiniteUnlocked) {
       shop_infinite_btn.text =
@@ -1263,14 +1537,23 @@ export function startMageGame(
     this.cycle_array = undefined;
     this.interval = undefined;
 
-    this.blit = function (x: number, y: number, m?: boolean) {
+    this.blit = function (
+      x: number,
+      y: number,
+      m?: boolean,
+      customW?: number,
+      customH?: number
+    ) {
       const d = this.active_data;
-      if ((d && d[6] && !m) || (d && !d[6] && m)) {
+      if (!d) return;
+      const dw = customW || d[4];
+      const dh = customH || d[5];
+      if ((d[6] && !m) || (!d[6] && m)) {
         ctx.setTransform(-1, 0, 0, 1, x, y);
-        ctx.drawImage(this.img, d[0], d[1], d[2], d[3], -d[5], 0, d[4], d[5]);
+        ctx.drawImage(this.img, d[0], d[1], d[2], d[3], -dh, 0, dw, dh);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
-      } else if (d) {
-        ctx.drawImage(this.img, d[0], d[1], d[2], d[3], x, y, d[4], d[5]);
+      } else {
+        ctx.drawImage(this.img, d[0], d[1], d[2], d[3], x, y, dw, dh);
       }
     };
 
@@ -1320,7 +1603,7 @@ export function startMageGame(
 
   /* </Sprite class> */
 
-  /* <Mage class> */
+  /* <Mage (Huck Hero) class> */
 
   let mage_bullets: any[] = [];
 
@@ -1330,7 +1613,7 @@ export function startMageGame(
     this.pos = { x: 48, y: 48 };
     this.gravity = { x: 0, y: 0.5 };
     this.friction = { x: 1, y: 1 };
-    this.size = 24;
+    this.size = 24; // physics collision box stays 24 so 1-tile corridors never jam
     this.on_ground = false;
     this.at_wall = false;
     this.mirror = false;
@@ -1340,7 +1623,24 @@ export function startMageGame(
     this.in_air = true;
 
     this.draw = function (x: number, y: number) {
-      this.blit(x - this.size / 2, y - this.size / 2, this.mirror);
+      // Visual body grows bigger & bulkier with each skin tier (from 24px up to 37px)
+      // Anchored at the feet (y + this.size/2) so Huck stands solidly on the ground
+      const scale = currentSkin.bodyScale || 1.0;
+      const drawW = Math.round(this.size * scale);
+      const drawH = Math.round(this.size * scale);
+      const drawX = x - drawW / 2;
+      const drawY = y + this.size / 2 - drawH;
+
+      this.blit(drawX, drawY, this.mirror, drawW, drawH);
+      drawHeroBodyAttachments(
+        ctx,
+        x,
+        drawY + drawH / 2,
+        drawW,
+        drawH,
+        currentSkin,
+        this.mirror
+      );
     };
 
     const min = function (u: number, v: number) {
@@ -1402,8 +1702,10 @@ export function startMageGame(
         if (this.at_wall && !this.on_ground) this.set_cycle(data.mage.wall);
         if (this.on_ground && dx !== 0) this.set_cycle(data.mage.walk);
 
+        // Faster fire cooldown as killing power increases
+        const shootCooldown = Math.max(110, 260 - currentSkin.tier * 20);
         if (keyboard.shooting || joystick.shoot || this.shot) {
-          this.shoot(250);
+          this.shoot(shootCooldown);
           this.set_cycle(data.mage.shoot);
         }
 
@@ -1434,7 +1736,12 @@ export function startMageGame(
           a.shot = false;
         };
         setTimeout(reload, cooldown);
-        const bullet = new (MageBullet as any)(this.pos, this.mirror);
+        const bullet = new (MageBullet as any)(
+          this.pos,
+          this.mirror,
+          currentSkin.killPower,
+          currentSkin.armorColor
+        );
         mage_bullets.push(bullet);
       }
     };
@@ -1488,16 +1795,21 @@ export function startMageGame(
 
   /* </Enemy class> */
 
-  /* <Projectile class> */
+  /* <Projectile class (Scales with Skin Killing Power: larger blast, faster speed, multi-pierce)> */
 
   function MageBullet(
     this: any,
     pos: { x: number; y: number },
-    mirror: boolean
+    mirror: boolean,
+    killPower = 1,
+    auraColor = "#f0f"
   ) {
     (Sprite as any).call(this);
     this.pos = { x: pos.x, y: pos.y };
-    this.size = 24;
+    this.killPower = killPower;
+    this.pierceLeft = killPower; // Can pierce through up to killPower enemies in one shot
+    this.auraColor = auraColor;
+    this.size = Math.min(44, 22 + killPower * 2);
     this.mirror = mirror;
 
     this.create = function () {
@@ -1505,13 +1817,29 @@ export function startMageGame(
       this.set_cycle(data.bullet.move, 500);
       map.data.foreground[this.id] = this;
       const a = this;
+      const speedDivisor = Math.max(1.8, 3.1 - killPower * 0.13);
       this.interval = new Interval(function () {
-        a.pos.x += map.tile_size / (a.mirror ? -3 : 3);
+        a.pos.x += map.tile_size / (a.mirror ? -speedDivisor : speedDivisor);
       }, 16);
     };
 
     this.draw = function (x: number, y: number) {
-      this.blit(x - this.size / 2, y - this.size / 2, this.mirror);
+      if (this.killPower > 1) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, this.size * 0.45, 0, 2 * Math.PI);
+        ctx.fillStyle = this.auraColor;
+        ctx.globalAlpha = 0.45;
+        ctx.fill();
+        ctx.restore();
+      }
+      this.blit(
+        x - this.size / 2,
+        y - this.size / 2,
+        this.mirror,
+        this.size,
+        this.size
+      );
     };
 
     this.create();
@@ -2465,7 +2793,7 @@ export function startMageGame(
 
   /* </Mage - Coin collision> */
 
-  /* <Projectile collision> */
+  /* <Projectile collision (Scales with Skin Killing Power: wider blast & multi-pierce + bonus coin reward)> */
 
   const handle_bullet_collision = function () {
     for (let i = 0; i < mage_bullets.length; i++) {
@@ -2496,23 +2824,35 @@ export function startMageGame(
         }
       }
 
-      /* enemy collision */
-      for (let j = 0; j < enemies.length; j++) {
+      /* enemy collision with Killing Power blast radius & piercing */
+      const blastReach = m.killPower >= 5 ? 1 : 0;
+      for (let j = enemies.length - 1; j >= 0; j--) {
         const e = enemies[j];
         const e_pos = get_index(e.pos);
-        if (ix == e_pos[0] && iy == e_pos[1]) {
+        if (
+          Math.abs(ix - e_pos[0]) <= blastReach &&
+          Math.abs(iy - e_pos[1]) <= blastReach
+        ) {
           delete map.data.foreground[enemies[j].id];
           delete enemies[j].interval;
           enemies.splice(j, 1);
 
-          delete m.interval;
-          delete map.data.foreground[m.id];
-          mage_bullets.splice(i, 1);
-
           saveState.totalKills++;
+          // Higher killing power grants bonus coins on enemy kill
+          if (m.killPower > 1) {
+            coin_counter += Math.floor(m.killPower / 2);
+            updateCoinDisplay();
+          }
           sound.playEnemyKill();
           persistProgress();
-          return;
+
+          m.pierceLeft--;
+          if (m.pierceLeft <= 0) {
+            delete m.interval;
+            delete map.data.foreground[m.id];
+            mage_bullets.splice(i, 1);
+            return;
+          }
         }
       }
     }
@@ -2523,7 +2863,7 @@ export function startMageGame(
   /* <Enemy collision> */
 
   const handle_enemy_collision = function () {
-    for (const i in enemies) {
+    for (let i = enemies.length - 1; i >= 0; i--) {
       const e = enemies[i],
         e_pos = get_index(e.pos),
         m_pos = get_index(mage.pos);
@@ -2533,14 +2873,25 @@ export function startMageGame(
         !mage.invincible &&
         !paused
       ) {
-        toast.makeToast("Hit");
         sound.playHit();
         health--;
         update_stats();
+        toast.makeToast(
+          "Hit! Heart Armor: " + Math.max(0, health) + "/" + max_health + " HP"
+        );
+        // Ultra bulky skins (tier >= 5) crush the attacking enemy on contact impact!
+        if (currentSkin.tier >= 5) {
+          delete map.data.foreground[e.id];
+          delete e.interval;
+          enemies.splice(i, 1);
+          saveState.totalKills++;
+          persistProgress();
+        }
         mage.invincible = true;
         setTimeout(function () {
           mage.invincible = false;
         }, 1000);
+        break;
       }
     }
   };
@@ -2758,7 +3109,7 @@ export function startMageGame(
       mage.invincible = false;
     }, 1000);
 
-    toast.makeToast("Infinite Dungeon - Floor #" + floorNum, 1500);
+    toast.makeToast("Huck Infinite Dungeon - Floor #" + floorNum, 1500);
   };
 
   const load_level = function (id: number) {
@@ -2813,6 +3164,22 @@ export function startMageGame(
   };
 
   /* </Level loading> */
+
+  // Also check IndexedDB vault in case browser localStorage was cleared
+  hydrateFromIndexedDB((restored) => {
+    coin_counter = restored.coins;
+    level = restored.level || 1;
+    saveState.unlockedSkins = restored.unlockedSkins;
+    saveState.activeSkinCid = restored.activeSkinCid;
+    saveState.infiniteUnlocked = restored.infiniteUnlocked;
+    saveState.totalKills = restored.totalKills;
+    saveState.bestCoins = restored.bestCoins;
+    saveState.highestInfiniteFloor = restored.highestInfiniteFloor;
+    const sk = getActiveSkin();
+    applySkinAttributes(sk, false);
+    updateCoinDisplay();
+    refreshShopUI();
+  });
 
   const setup = () => {
     map = new (Map as any)();
