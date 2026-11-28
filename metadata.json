@@ -1,0 +1,6 @@
+{
+  "name": "Mage Game",
+  "description": "A retro 2D pixel platformer mage game with responsive cross-device screen scaling, aspect ratio lock, and touch/keyboard controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
