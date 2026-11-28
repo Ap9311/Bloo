@@ -3,9 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export const MASTER_ADMIN_DEVICE_ID = "HUCK-DEV-32A2ACF4-A42A499E";
-export const UNLIMITED_ADMIN_COINS = 999999999;
-
 const DEVICE_FP_KEY = "huck_permanent_device_fp_v1";
 const SAVE_PREFIX = "huck_device_save_v2_";
 const LEGACY_SAVE_KEY = "mage_game_offline_save_v1";
@@ -33,12 +30,6 @@ export interface OfflineSaveState {
   muted: boolean;
   customControls?: Record<string, { xRatio: number; yRatio: number }>;
   updatedAt: number;
-  adminOverrideAt?: number;
-}
-
-export function isMasterAdminDevice(deviceId?: string): boolean {
-  const id = deviceId || getPermanentDeviceFingerprint();
-  return id === MASTER_ADMIN_DEVICE_ID;
 }
 
 /**
@@ -112,39 +103,27 @@ export function getPermanentDeviceFingerprint(): string {
   return fingerprint;
 }
 
-function enforceAdminPrivileges(state: OfflineSaveState): OfflineSaveState {
-  if (state.deviceId === MASTER_ADMIN_DEVICE_ID) {
-    state.coins = UNLIMITED_ADMIN_COINS;
-    state.bestCoins = UNLIMITED_ADMIN_COINS;
-    state.unlockedSkins = [2, 1, 7, 5, 4, 3, 6, 0];
-    state.unlockedLevels = [1, 2, 3];
-    state.infiniteUnlocked = true;
-  }
-  return state;
-}
-
 function createDefaultSave(deviceId: string): OfflineSaveState {
-  const isAdmin = deviceId === MASTER_ADMIN_DEVICE_ID;
-  return enforceAdminPrivileges({
+  return {
     deviceId,
-    coins: isAdmin ? UNLIMITED_ADMIN_COINS : 0,
+    coins: 0,
     health: 8,
     maxHealth: 8,
     mana: 8,
     maxMana: 8,
     level: 1,
-    unlockedLevels: isAdmin ? [1, 2, 3] : [1],
-    unlockedSkins: isAdmin ? [2, 1, 7, 5, 4, 3, 6, 0] : [2],
+    unlockedLevels: [1],
+    unlockedSkins: [2],
     activeSkinCid: 2,
-    infiniteUnlocked: isAdmin,
+    infiniteUnlocked: false,
     infiniteModeActive: false,
     infiniteFloor: 1,
     highestInfiniteFloor: 0,
     totalKills: 0,
-    bestCoins: isAdmin ? UNLIMITED_ADMIN_COINS : 0,
+    bestCoins: 0,
     muted: false,
     updatedAt: Date.now(),
-  });
+  };
 }
 
 function mirrorToIndexedDB(deviceId: string, state: OfflineSaveState): void {
@@ -189,9 +168,8 @@ export function hydrateFromIndexedDB(
         if (idbState) {
           const currentLocal = loadOfflineSave();
           if ((idbState.updatedAt || 0) > (currentLocal.updatedAt || 0)) {
-            const enforced = enforceAdminPrivileges(idbState);
-            writeOfflineSave(enforced);
-            onRestored(enforced);
+            writeOfflineSave(idbState);
+            onRestored(idbState);
           }
         }
       };
@@ -210,7 +188,7 @@ export function loadOfflineSave(): OfflineSaveState {
       localStorage.getItem(LEGACY_SAVE_KEY);
     if (!raw) return baseDefault;
     const parsed = JSON.parse(raw);
-    return enforceAdminPrivileges({
+    return {
       ...baseDefault,
       ...parsed,
       deviceId,
@@ -220,7 +198,7 @@ export function loadOfflineSave(): OfflineSaveState {
       unlockedSkins: Array.isArray(parsed.unlockedSkins)
         ? parsed.unlockedSkins
         : baseDefault.unlockedSkins,
-    });
+    };
   } catch {
     return baseDefault;
   }
@@ -230,7 +208,6 @@ export function writeOfflineSave(state: OfflineSaveState): void {
   try {
     const deviceId = state.deviceId || getPermanentDeviceFingerprint();
     state.deviceId = deviceId;
-    enforceAdminPrivileges(state);
     state.updatedAt = Date.now();
     if (state.coins > state.bestCoins) {
       state.bestCoins = state.coins;
@@ -247,38 +224,6 @@ export function writeOfflineSave(state: OfflineSaveState): void {
     mirrorToIndexedDB(deviceId, state);
   } catch {
     // Ignore storage quota errors
-  }
-}
-
-/**
- * Background sync with server so all users show up in the /admin panel
- * and any coin/data boosts made by the admin are applied to the user's device.
- */
-export async function syncDeviceWithServer(
-  state: OfflineSaveState,
-  onAdminOverride?: (serverRecord: OfflineSaveState) => void
-): Promise<void> {
-  if (typeof navigator !== "undefined" && !navigator.onLine) return;
-  try {
-    const res = await fetch("/api/user/sync", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(state),
-    });
-    if (!res.ok) return;
-    const data = await res.json();
-    if (data && data.record && data.overriddenByAdmin) {
-      const updated = enforceAdminPrivileges({
-        ...state,
-        ...data.record,
-      });
-      writeOfflineSave(updated);
-      if (onAdminOverride) {
-        onAdminOverride(updated);
-      }
-    }
-  } catch {
-    // Offline — ignore
   }
 }
 
