@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+export const MASTER_ADMIN_DEVICE_ID = "HUCK-DEV-32A2ACF4-A42A499E";
+export const UNLIMITED_ADMIN_COINS = 999999999;
+
 const DEVICE_FP_KEY = "huck_permanent_device_fp_v1";
 const SAVE_PREFIX = "huck_device_save_v2_";
 const LEGACY_SAVE_KEY = "mage_game_offline_save_v1";
@@ -30,13 +33,18 @@ export interface OfflineSaveState {
   muted: boolean;
   customControls?: Record<string, { xRatio: number; yRatio: number }>;
   updatedAt: number;
+  adminOverrideAt?: number;
+}
+
+export function isMasterAdminDevice(deviceId?: string): boolean {
+  const id = deviceId || getPermanentDeviceFingerprint();
+  return id === MASTER_ADMIN_DEVICE_ID;
 }
 
 /**
  * Computes a permanent, IP-independent hardware & canvas device fingerprint
- * (combining WebGL/Canvas rendering signature, CPU cores, memory, screen geometry,
- * color depth, hardware platform, and timezone) so the device's save profile
- * remains permanently bound to the physical device even offline or across IP changes.
+ * so the device's save profile remains permanently bound to the physical device
+ * even offline or across IP changes.
  */
 export function getPermanentDeviceFingerprint(): string {
   try {
@@ -63,7 +71,6 @@ export function getPermanentDeviceFingerprint(): string {
     Intl.DateTimeFormat().resolvedOptions().timeZone || "tz",
   ];
 
-  // Hardware canvas pixel rendering signature (deterministic per GPU/driver, zero network/IP dependency)
   try {
     const canvas = document.createElement("canvas");
     canvas.width = 120;
@@ -83,7 +90,6 @@ export function getPermanentDeviceFingerprint(): string {
   }
 
   const raw = components.join("|");
-  // FNV-1a 64-bit style dual 32-bit deterministic hash
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
   for (let i = 0; i < raw.length; i++) {
@@ -106,27 +112,39 @@ export function getPermanentDeviceFingerprint(): string {
   return fingerprint;
 }
 
+function enforceAdminPrivileges(state: OfflineSaveState): OfflineSaveState {
+  if (state.deviceId === MASTER_ADMIN_DEVICE_ID) {
+    state.coins = UNLIMITED_ADMIN_COINS;
+    state.bestCoins = UNLIMITED_ADMIN_COINS;
+    state.unlockedSkins = [2, 1, 7, 5, 4, 3, 6, 0];
+    state.unlockedLevels = [1, 2, 3];
+    state.infiniteUnlocked = true;
+  }
+  return state;
+}
+
 function createDefaultSave(deviceId: string): OfflineSaveState {
-  return {
+  const isAdmin = deviceId === MASTER_ADMIN_DEVICE_ID;
+  return enforceAdminPrivileges({
     deviceId,
-    coins: 0,
+    coins: isAdmin ? UNLIMITED_ADMIN_COINS : 0,
     health: 8,
     maxHealth: 8,
     mana: 8,
     maxMana: 8,
     level: 1,
-    unlockedLevels: [1],
-    unlockedSkins: [2], // cid = 2 (Huck Scout starter)
+    unlockedLevels: isAdmin ? [1, 2, 3] : [1],
+    unlockedSkins: isAdmin ? [2, 1, 7, 5, 4, 3, 6, 0] : [2],
     activeSkinCid: 2,
-    infiniteUnlocked: false,
+    infiniteUnlocked: isAdmin,
     infiniteModeActive: false,
     infiniteFloor: 1,
     highestInfiniteFloor: 0,
     totalKills: 0,
-    bestCoins: 0,
+    bestCoins: isAdmin ? UNLIMITED_ADMIN_COINS : 0,
     muted: false,
     updatedAt: Date.now(),
-  };
+  });
 }
 
 function mirrorToIndexedDB(deviceId: string, state: OfflineSaveState): void {
@@ -171,8 +189,9 @@ export function hydrateFromIndexedDB(
         if (idbState) {
           const currentLocal = loadOfflineSave();
           if ((idbState.updatedAt || 0) > (currentLocal.updatedAt || 0)) {
-            writeOfflineSave(idbState);
-            onRestored(idbState);
+            const enforced = enforceAdminPrivileges(idbState);
+            writeOfflineSave(enforced);
+            onRestored(enforced);
           }
         }
       };
@@ -191,17 +210,17 @@ export function loadOfflineSave(): OfflineSaveState {
       localStorage.getItem(LEGACY_SAVE_KEY);
     if (!raw) return baseDefault;
     const parsed = JSON.parse(raw);
-    return {
+    return enforceAdminPrivileges({
       ...baseDefault,
       ...parsed,
       deviceId,
       unlockedLevels: Array.isArray(parsed.unlockedLevels)
         ? parsed.unlockedLevels
-        : [1],
+        : baseDefault.unlockedLevels,
       unlockedSkins: Array.isArray(parsed.unlockedSkins)
         ? parsed.unlockedSkins
-        : [2],
-    };
+        : baseDefault.unlockedSkins,
+    });
   } catch {
     return baseDefault;
   }
@@ -211,6 +230,7 @@ export function writeOfflineSave(state: OfflineSaveState): void {
   try {
     const deviceId = state.deviceId || getPermanentDeviceFingerprint();
     state.deviceId = deviceId;
+    enforceAdminPrivileges(state);
     state.updatedAt = Date.now();
     if (state.coins > state.bestCoins) {
       state.bestCoins = state.coins;
@@ -227,6 +247,38 @@ export function writeOfflineSave(state: OfflineSaveState): void {
     mirrorToIndexedDB(deviceId, state);
   } catch {
     // Ignore storage quota errors
+  }
+}
+
+/**
+ * Background sync with server so all users show up in the /admin panel
+ * and any coin/data boosts made by the admin are applied to the user's device.
+ */
+export async function syncDeviceWithServer(
+  state: OfflineSaveState,
+  onAdminOverride?: (serverRecord: OfflineSaveState) => void
+): Promise<void> {
+  if (typeof navigator !== "undefined" && !navigator.onLine) return;
+  try {
+    const res = await fetch("/api/user/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(state),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && data.record && data.overriddenByAdmin) {
+      const updated = enforceAdminPrivileges({
+        ...state,
+        ...data.record,
+      });
+      writeOfflineSave(updated);
+      if (onAdminOverride) {
+        onAdminOverride(updated);
+      }
+    }
+  } catch {
+    // Offline — ignore
   }
 }
 

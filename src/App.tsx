@@ -5,11 +5,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { getServerGameData, type GameDataBundle } from "../server/gameData";
+import { AdminDashboard } from "./AdminDashboard";
 import { startMageGame } from "./engine/mageEngine";
 import {
   cacheOfflineBundle,
   getCachedOfflineBundle,
   getPermanentDeviceFingerprint,
+  isMasterAdminDevice,
 } from "./engine/offlineSave";
 import { usePWAInstall } from "./usePWAInstall";
 
@@ -24,12 +26,58 @@ function decodeBundle(base64Payload: string, base64Key: string): GameDataBundle 
   return JSON.parse(jsonStr) as GameDataBundle;
 }
 
+function checkIsAdminRoute(): boolean {
+  if (typeof window === "undefined") return false;
+  const path = window.location.pathname.toLowerCase();
+  const hash = window.location.hash.toLowerCase();
+  return (
+    path === "/admin" ||
+    path.startsWith("/admin/") ||
+    hash === "#/admin" ||
+    hash === "#admin"
+  );
+}
+
 export default function App() {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showInstallModal, setShowInstallModal] = useState(false);
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
+    checkIsAdminRoute()
+  );
   const deviceId = getPermanentDeviceFingerprint();
+  const isMasterAdmin = isMasterAdminDevice(deviceId);
+
+  const openAdminRoute = () => {
+    try {
+      window.history.pushState({}, "", "/admin");
+    } catch {
+      window.location.hash = "#/admin";
+    }
+    setIsAdminRoute(true);
+  };
+
+  const closeAdminRoute = () => {
+    try {
+      window.history.pushState({}, "", "/");
+    } catch {
+      window.location.hash = "";
+    }
+    setIsAdminRoute(false);
+  };
+
+  useEffect(() => {
+    const onRouteChange = () => {
+      setIsAdminRoute(checkIsAdminRoute());
+    };
+    window.addEventListener("popstate", onRouteChange);
+    window.addEventListener("hashchange", onRouteChange);
+    return () => {
+      window.removeEventListener("popstate", onRouteChange);
+      window.removeEventListener("hashchange", onRouteChange);
+    };
+  }, []);
 
   const installTriggerRef = useRef<() => void>(() => {});
   installTriggerRef.current = () => {
@@ -41,6 +89,8 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (isAdminRoute) return;
+
     let cleanupGame: (() => void) | undefined;
     let cancelled = false;
 
@@ -65,7 +115,8 @@ export default function App() {
           stageRef.current,
           canvasRef.current,
           initialData,
-          () => installTriggerRef.current()
+          () => installTriggerRef.current(),
+          () => openAdminRoute()
         );
       }
 
@@ -104,7 +155,11 @@ export default function App() {
       window.removeEventListener("contextmenu", preventContext);
       if (cleanupGame) cleanupGame();
     };
-  }, []);
+  }, [isAdminRoute]);
+
+  if (isAdminRoute) {
+    return <AdminDashboard onBackToGame={closeAdminRoute} />;
+  }
 
   return (
     <div className="fixed inset-0 w-screen h-screen bg-black overflow-hidden select-none touch-none">
@@ -119,6 +174,16 @@ export default function App() {
           className="bg-black p-0 absolute left-0 top-0 -z-10 [image-rendering:pixelated]"
         />
       </div>
+
+      {/* Master Admin Quick Badge only visible for HUCK-DEV-32A2ACF4-A42A499E */}
+      {isMasterAdmin && (
+        <button
+          onClick={openAdminRoute}
+          className="fixed left-10 bottom-1 z-50 flex items-center gap-1 bg-red-950/90 text-amber-300 border border-amber-400/90 rounded px-2 py-0.5 font-mono text-[10px] font-bold cursor-pointer hover:bg-red-900 shadow-lg"
+        >
+          ★ /ADMIN (∞ COINS)
+        </button>
+      )}
 
       {/* Subtle top-left retro Install Huck Offline App pill when supported */}
       {!isInstalled && isInstallable && (

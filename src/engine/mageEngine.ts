@@ -12,8 +12,11 @@ import { generateInfiniteLevel } from "./infiniteMap";
 import {
   getPermanentDeviceFingerprint,
   hydrateFromIndexedDB,
+  isMasterAdminDevice,
   loadOfflineSave,
   type OfflineSaveState,
+  syncDeviceWithServer,
+  UNLIMITED_ADMIN_COINS,
   writeOfflineSave,
 } from "./offlineSave";
 import { RetroSoundEngine } from "./retroAudio";
@@ -33,23 +36,27 @@ function getMageCycles(skinCid: number) {
 
 /**
  * Bootstraps "Huck" inside the given stage and canvas elements.
- * Preserves the exact retro style, physics, controls, and UI while adding:
- * - Evolving Bulky Hero Bodies for each skin tier (shoulder armor, horned crests, heavy gauntlets, glowing battle aura, and larger physical scale from 1.0x up to 1.56x)
- * - Scaling Heart / Armor HP per skin (from 8 hits up to 100 hits on the 2,000-coin ULTRA TITAN HUCK skin)
- * - Scaling Killing Power per skin (1x up to 10x: larger, faster, piercing/explosive energy fireballs)
- * - Permanent IP-independent Hardware Device Fingerprint ID (`HUCK-DEV-...`) saving all levels, coins, skins, and stages in both localStorage and IndexedDB
  */
 export function startMageGame(
   stage: HTMLDivElement,
   c: HTMLCanvasElement,
   serverData: GameDataBundle,
-  onTriggerInstall?: () => void
+  onTriggerInstall?: () => void,
+  onOpenAdmin?: () => void
 ): () => void {
   const ctx = c.getContext("2d")!;
 
   const deviceFingerprint = getPermanentDeviceFingerprint();
+  const isAdminDevice = isMasterAdminDevice(deviceFingerprint);
   const saveState: OfflineSaveState = loadOfflineSave();
   saveState.deviceId = deviceFingerprint;
+  if (isAdminDevice) {
+    saveState.coins = UNLIMITED_ADMIN_COINS;
+    saveState.bestCoins = UNLIMITED_ADMIN_COINS;
+    saveState.unlockedSkins = [2, 1, 7, 5, 4, 3, 6, 0];
+    saveState.unlockedLevels = [1, 2, 3];
+    saveState.infiniteUnlocked = true;
+  }
   const sound = new RetroSoundEngine(saveState.muted);
 
   let GAME_SCALE = 1;
@@ -204,7 +211,45 @@ export function startMageGame(
     })),
   };
 
-  const persistProgress = () => {
+  let lastServerSyncAt = 0;
+
+  const applyServerSyncedState = (updated: typeof saveState) => {
+    coin_counter = isAdminDevice ? UNLIMITED_ADMIN_COINS : updated.coins;
+    if (coin_ref) {
+      coin_ref.text =
+        isAdminDevice || coin_counter >= UNLIMITED_ADMIN_COINS
+          ? "∞"
+          : coin_counter;
+      coin_ref.div.style.fontSize =
+        isAdminDevice || coin_counter >= UNLIMITED_ADMIN_COINS
+          ? "14px"
+          : coin_counter > 999
+          ? "9px"
+          : "12px";
+    }
+    const syncedSkin =
+      skins.find((s) => s.cid === updated.activeSkinCid) || currentSkin;
+    if (syncedSkin.cid !== currentSkin.cid) {
+      currentSkin = syncedSkin;
+      max_health = currentSkin.maxHp;
+      max_mana = currentSkin.maxMp;
+      health = Math.max(health, updated.health || max_health);
+      mana = Math.max(mana, updated.mana || max_mana);
+    } else {
+      max_health = Math.max(max_health, updated.maxHealth);
+      health = Math.min(max_health, Math.max(health, updated.health));
+    }
+    updated.unlockedLevels.forEach((lvlNum) => {
+      if (data.levels[lvlNum - 1]) {
+        data.levels[lvlNum - 1].unlocked = true;
+      }
+    });
+  };
+
+  const persistProgress = (forceSync = false) => {
+    if (isAdminDevice) {
+      coin_counter = UNLIMITED_ADMIN_COINS;
+    }
     saveState.deviceId = deviceFingerprint;
     saveState.coins = coin_counter;
     saveState.health = Math.max(0, health);
@@ -213,7 +258,18 @@ export function startMageGame(
     saveState.maxMana = max_mana;
     saveState.level = level;
     writeOfflineSave(saveState);
+
+    const now = Date.now();
+    if (forceSync || now - lastServerSyncAt > 4000) {
+      lastServerSyncAt = now;
+      void syncDeviceWithServer(saveState, applyServerSyncedState);
+    }
   };
+
+  // Initial sync on game launch so the device appears in /admin and receives any admin coin boosts
+  setTimeout(() => {
+    persistProgress(true);
+  }, 300);
 
   // Start retro chiptune BGM on first user interaction
   const unlockAudioOnce = () => {
@@ -356,7 +412,24 @@ export function startMageGame(
 
   /* <Coin display> */
 
+  const formatCoinBadge = () => {
+    if (isAdminDevice || coin_counter >= UNLIMITED_ADMIN_COINS) {
+      return "∞";
+    }
+    return coin_counter;
+  };
+
+  const getCoinFontSize = () => {
+    if (isAdminDevice || coin_counter >= UNLIMITED_ADMIN_COINS) {
+      return "14px";
+    }
+    return coin_counter > 999 ? "9px" : "12px";
+  };
+
   const create_coin_counter = function () {
+    if (isAdminDevice) {
+      coin_counter = UNLIMITED_ADMIN_COINS;
+    }
     const div = new Element({
       background: "url(" + link + ")",
       backgroundPosition: "0 -256px",
@@ -371,9 +444,9 @@ export function startMageGame(
       top: "0",
       right: "0",
       cursor: "pointer",
-      fontSize: coin_counter > 999 ? "9px" : "12px",
+      fontSize: getCoinFontSize(),
     });
-    div.text = coin_counter;
+    div.text = formatCoinBadge();
     div.show();
 
     div.add_event_listener("click", function () {
@@ -388,9 +461,12 @@ export function startMageGame(
   };
 
   const updateCoinDisplay = () => {
+    if (isAdminDevice) {
+      coin_counter = UNLIMITED_ADMIN_COINS;
+    }
     if (!coin_ref) return;
-    coin_ref.text = coin_counter;
-    coin_ref.div.style.fontSize = coin_counter > 999 ? "9px" : "12px";
+    coin_ref.text = formatCoinBadge();
+    coin_ref.div.style.fontSize = getCoinFontSize();
     persistProgress();
   };
 
@@ -400,7 +476,7 @@ export function startMageGame(
 
   const info_panel = new Element({
     width: "260px",
-    height: "242px",
+    height: isAdminDevice ? "268px" : "242px",
     background: "rgba(255,255,255,0.88)",
     borderRadius: "15px",
     position: "absolute",
@@ -436,7 +512,7 @@ export function startMageGame(
 
   const info_content = new Element({
     width: "234px",
-    height: "215px",
+    height: isAdminDevice ? "244px" : "215px",
     position: "absolute",
     left: "12px",
     top: "10px",
@@ -484,6 +560,9 @@ export function startMageGame(
       "DEVICE ID: <span style='color:#ff0'>" +
       deviceFingerprint +
       "</span>" +
+      (isAdminDevice
+        ? " <span style='color:#f59e0b;font-weight:bold'>[MASTER ∞]</span>"
+        : "") +
       "<br/>STAGE: " +
       modeLabel +
       "<br/>HERO BODY: " +
@@ -500,8 +579,8 @@ export function startMageGame(
       "x" +
       "<br/>KILLS: " +
       saveState.totalKills +
-      " | BEST COINS: " +
-      saveState.bestCoins +
+      " | COINS: " +
+      (isAdminDevice ? "∞ UNLIMITED" : coin_counter) +
       " | INF: #" +
       saveState.highestInfiniteFloor;
     info_content.div.appendChild(statsBox);
@@ -589,8 +668,28 @@ export function startMageGame(
 
     info_content.div.appendChild(btnGrid);
 
+    if (isAdminDevice) {
+      const adminBtn = makeRetroBtn(
+        "OPEN /ADMIN CONSOLE (MASTER ONLY)",
+        "#b91c1c",
+        () => {
+          info_panel.remove();
+          if (onOpenAdmin) {
+            onOpenAdmin();
+          } else {
+            window.history.pushState({}, "", "/admin");
+            window.dispatchEvent(new PopStateEvent("popstate"));
+          }
+        }
+      );
+      adminBtn.style.width = "100%";
+      adminBtn.style.marginTop = "5px";
+      adminBtn.style.border = "1px solid #f59e0b";
+      info_content.div.appendChild(adminBtn);
+    }
+
     const tip = document.createElement("div");
-    tip.style.marginTop = "5px";
+    tip.style.marginTop = "4px";
     tip.style.fontSize = "9px";
     tip.style.color = "#111";
     tip.textContent = "Saved permanently to Device ID (works 100% offline).";
