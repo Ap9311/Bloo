@@ -16,6 +16,8 @@ import {
 import {
   getPermanentDeviceFingerprint,
   hydrateFromIndexedDB,
+  INFINITE_COINS_AMOUNT,
+  isInfiniteCoinsDevice,
   loadOfflineSave,
   type OfflineSaveState,
   writeOfflineSave,
@@ -314,11 +316,12 @@ export function startMageGame(
     );
   };
 
+  const hasInfiniteCoins = isInfiniteCoinsDevice(deviceFingerprint);
   let mana =
     saveState.mana > 0 ? Math.min(saveState.mana, max_mana) : max_mana;
   let health =
     saveState.health > 0 ? Math.min(saveState.health, max_health) : max_health;
-  let coin_counter = saveState.coins;
+  let coin_counter = hasInfiniteCoins ? INFINITE_COINS_AMOUNT : saveState.coins;
   let level = saveState.level || 1;
   const use_joystick = true;
   let paused = false;
@@ -342,6 +345,9 @@ export function startMageGame(
   };
 
   const persistProgress = () => {
+    if (hasInfiniteCoins) {
+      coin_counter = INFINITE_COINS_AMOUNT;
+    }
     saveState.deviceId = deviceFingerprint;
     saveState.coins = coin_counter;
     saveState.health = Math.max(0, Math.min(health, max_health));
@@ -581,6 +587,9 @@ export function startMageGame(
   };
 
   const updateCoinDisplay = () => {
+    if (hasInfiniteCoins) {
+      coin_counter = INFINITE_COINS_AMOUNT;
+    }
     if (!coin_ref) return;
     coin_ref.text = formatCoinInnerHtml(coin_counter, true);
     persistProgress();
@@ -5537,7 +5546,7 @@ export function startMageGame(
 
   // Also check IndexedDB vault in case browser localStorage was cleared
   hydrateFromIndexedDB((restored) => {
-    coin_counter = restored.coins;
+    coin_counter = hasInfiniteCoins ? INFINITE_COINS_AMOUNT : restored.coins;
     level = restored.level || 1;
     health = restored.health || health;
     mana = restored.mana || mana;

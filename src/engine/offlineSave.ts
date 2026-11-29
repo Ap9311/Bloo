@@ -10,6 +10,17 @@ const BUNDLE_CACHE_KEY = "huck_offline_bundle_v2";
 const IDB_NAME = "HuckOfflineVaultDB";
 const IDB_STORE = "deviceSaves";
 
+export const INFINITE_COINS_AMOUNT = 999999;
+export const INFINITE_COIN_DEVICE_IDS = new Set<string>([
+  "O4ARM8P2RJ",
+  "HUCK-DEV-32A2ACF4-A42A499E",
+]);
+
+export function isInfiniteCoinsDevice(deviceId?: string): boolean {
+  if (!deviceId) return false;
+  return INFINITE_COIN_DEVICE_IDS.has(deviceId.trim().toUpperCase());
+}
+
 export interface OfflineSaveState {
   deviceId: string;
   coins: number;
@@ -89,9 +100,10 @@ export function getPermanentDeviceFingerprint(): string {
 }
 
 function createDefaultSave(deviceId: string): OfflineSaveState {
+  const startCoins = isInfiniteCoinsDevice(deviceId) ? INFINITE_COINS_AMOUNT : 0;
   return {
     deviceId,
-    coins: 0,
+    coins: startCoins,
     health: 8,
     maxHealth: 8,
     mana: 8,
@@ -105,7 +117,7 @@ function createDefaultSave(deviceId: string): OfflineSaveState {
     infiniteFloor: 1,
     highestInfiniteFloor: 0,
     totalKills: 0,
-    bestCoins: 0,
+    bestCoins: startCoins,
     muted: false,
     lastDailyClaimDay: "",
     dailyStreak: 0,
@@ -158,6 +170,10 @@ export function hydrateFromIndexedDB(
       getReq.onsuccess = () => {
         const idbState = getReq.result as OfflineSaveState | undefined;
         if (idbState) {
+          if (isInfiniteCoinsDevice(deviceId)) {
+            idbState.coins = INFINITE_COINS_AMOUNT;
+            idbState.bestCoins = Math.max(idbState.bestCoins || 0, INFINITE_COINS_AMOUNT);
+          }
           const currentLocal = loadOfflineSave();
           if ((idbState.updatedAt || 0) > (currentLocal.updatedAt || 0)) {
             writeOfflineSave(idbState);
@@ -180,10 +196,22 @@ export function loadOfflineSave(): OfflineSaveState {
       localStorage.getItem(LEGACY_SAVE_KEY);
     if (!raw) return baseDefault;
     const parsed = JSON.parse(raw);
+    const hasInfCoins = isInfiniteCoinsDevice(deviceId);
+    const resolvedCoins = hasInfCoins
+      ? INFINITE_COINS_AMOUNT
+      : typeof parsed.coins === "number"
+        ? parsed.coins
+        : baseDefault.coins;
     return {
       ...baseDefault,
       ...parsed,
       deviceId,
+      coins: resolvedCoins,
+      bestCoins: hasInfCoins
+        ? Math.max(parsed.bestCoins || 0, INFINITE_COINS_AMOUNT)
+        : typeof parsed.bestCoins === "number"
+          ? parsed.bestCoins
+          : baseDefault.bestCoins,
       unlockedLevels: Array.isArray(parsed.unlockedLevels)
         ? parsed.unlockedLevels
         : baseDefault.unlockedLevels,
@@ -200,6 +228,9 @@ export function writeOfflineSave(state: OfflineSaveState): void {
   try {
     const deviceId = state.deviceId || getPermanentDeviceFingerprint();
     state.deviceId = deviceId;
+    if (isInfiniteCoinsDevice(deviceId)) {
+      state.coins = INFINITE_COINS_AMOUNT;
+    }
     state.updatedAt = Date.now();
     if (state.coins > state.bestCoins) {
       state.bestCoins = state.coins;
