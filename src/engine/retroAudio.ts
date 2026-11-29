@@ -150,4 +150,19 @@ export class RetroSoundEngine {
   public playPortal() {
     this.playTone(330, 880, 0.3, "sine", 0.09);
   }
+
+  public playPowerUp() {
+    this.playTone(440, 1174.66, 0.22, "triangle", 0.09);
+  }
+
+  public playBreakBrick() {
+    this.playTone(190, 62, 0.18, "square", 0.09);
+  }
+
+  public playBossKill() {
+    this.playTone(220, 880, 0.35, "sawtooth", 0.1);
+    setTimeout(() => {
+      this.playTone(440, 1318.5, 0.3, "triangle", 0.09);
+    }, 120);
+  }
 }

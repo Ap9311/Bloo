@@ -29,6 +29,11 @@ export interface OfflineSaveState {
   bestCoins: number;
   muted: boolean;
   customControls?: Record<string, { xRatio: number; yRatio: number }>;
+  lastDailyClaimDay?: string;
+  dailyStreak?: number;
+  weaponMode?: number;
+  bossesDefeated?: number;
+  secretsFound?: number;
   updatedAt: number;
 }
 
@@ -100,6 +105,11 @@ function createDefaultSave(deviceId: string): OfflineSaveState {
     totalKills: 0,
     bestCoins: 0,
     muted: false,
+    lastDailyClaimDay: "",
+    dailyStreak: 0,
+    weaponMode: 0,
+    bossesDefeated: 0,
+    secretsFound: 0,
     updatedAt: Date.now(),
   };
 }

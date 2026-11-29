@@ -13,9 +13,10 @@ export interface InfiniteChunkSpawn {
 export interface InfiniteChunkData {
   cx: number;
   cy: number;
-  tiles: number[][]; // 16x16 tile IDs (0 = air, 1 = brick, 5 = lava)
+  tiles: number[][]; // 16x16 tile IDs (0 = air, 1 = brick, 5 = lava, 6 = secret treasure brick)
   coins: InfiniteChunkSpawn[];
   enemies: InfiniteChunkSpawn[];
+  bosses: InfiniteChunkSpawn[];
 }
 
 /**
@@ -53,6 +54,7 @@ export function generateInfiniteChunk(
 
   const coins: InfiniteChunkSpawn[] = [];
   const enemies: InfiniteChunkSpawn[] = [];
+  const bosses: InfiniteChunkSpawn[] = [];
 
   let step = 1;
   const rand = () => {
@@ -68,6 +70,8 @@ export function generateInfiniteChunk(
     for (let x = 1; x <= 4; x++) {
       tiles[6][x] = 1;
     }
+    // One secret breakable treasure brick on origin chunk so players can test it immediately
+    tiles[6][4] = 6;
     for (let x = 11; x <= 14; x++) {
       tiles[6][x] = 1;
     }
@@ -87,8 +91,11 @@ export function generateInfiniteChunk(
       { worldTileX: 2, worldTileY: 5 },
       { worldTileX: 13, worldTileY: 5 }
     );
-    return { cx, cy, tiles, coins, enemies };
+    return { cx, cy, tiles, coins, enemies, bosses };
   }
+
+  const chunkDist = Math.abs(cx) + Math.abs(cy);
+  let bossSpawnedInChunk = false;
 
   // Build 4 vertical tiers per chunk (rows 3, 7, 11, 14) so jumping up/down is always reachable
   const rows = [3, 7, 11, 14];
@@ -104,11 +111,14 @@ export function generateInfiniteChunk(
         tiles[ry][px] = 1;
       }
 
-      // Add occasional vertical wall pillar for wall-jumping fun
-      if (platLen >= 5 && ry >= 7 && rand() < 0.35) {
+      // Add occasional vertical wall pillar with a breakable Secret Treasure Brick (tile 6)
+      if (platLen >= 5 && ry >= 7 && rand() < 0.38) {
         const pillarX = x + Math.floor(platLen / 2);
-        tiles[ry - 1][pillarX] = 1;
+        tiles[ry - 1][pillarX] = rand() < 0.55 ? 6 : 1;
         tiles[ry - 2][pillarX] = 1;
+      } else if (platLen >= 4 && rand() < 0.25) {
+        // Occasional secret treasure block embedded in platform edge
+        tiles[ry][x] = 6;
       }
 
       // Add occasional glowing lava block in the middle of long platforms
@@ -129,8 +139,25 @@ export function generateInfiniteChunk(
         coins.push({ worldTileX: coinX2, worldTileY: coinY2 });
       }
 
-      // Spawn patrolling enemy on solid platform (never on lava)
-      if (platLen >= 4 && rand() < 0.52) {
+      // Spawn Giant Stage Boss every 2-3 chunks away from origin on wide platforms
+      if (
+        !bossSpawnedInChunk &&
+        chunkDist >= 2 &&
+        chunkDist % 2 === 0 &&
+        platLen >= 5 &&
+        ry >= 7 &&
+        rand() < 0.65
+      ) {
+        const bossLocalX = x + Math.floor(platLen / 2);
+        if (tiles[ry][bossLocalX] === 1 && tiles[ry - 1][bossLocalX] === 0) {
+          bosses.push({
+            worldTileX: cx * CHUNK_SIZE + bossLocalX,
+            worldTileY: cy * CHUNK_SIZE + (ry - 1),
+          });
+          bossSpawnedInChunk = true;
+        }
+      } else if (platLen >= 4 && rand() < 0.52) {
+        // Spawn patrolling enemy on solid platform (never on lava)
         const enemyLocalX = x + 1;
         if (tiles[ry][enemyLocalX] === 1 && tiles[ry - 1][enemyLocalX] === 0) {
           enemies.push({
@@ -150,6 +177,6 @@ export function generateInfiniteChunk(
   tiles[14][0] = 1;
   tiles[14][CHUNK_SIZE - 1] = 1;
 
-  return { cx, cy, tiles, coins, enemies };
+  return { cx, cy, tiles, coins, enemies, bosses };
 }
 

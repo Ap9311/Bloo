@@ -152,6 +152,54 @@ export function startMageGame(
   let coins: any[] = [],
     coin_ref: any;
   let enemies: any[] = [];
+  let powerups: any[] = [];
+  let activePowerUp: {
+    type: "magnet" | "rapid" | "shield";
+    expiresAt: number;
+  } | null = null;
+
+  const isPowerUpActive = (type: "magnet" | "rapid" | "shield"): boolean => {
+    if (!activePowerUp) return false;
+    if (Date.now() > activePowerUp.expiresAt) {
+      activePowerUp = null;
+      return false;
+    }
+    return activePowerUp.type === type;
+  };
+
+  const WEAPON_NAMES = ["SINGLE", "DOUBLE", "PLASMA", "NOVA"];
+
+  const getMaxUnlockedWeaponMode = (): number => {
+    let maxTier = 0;
+    for (const cid of saveState.unlockedSkins) {
+      const sk = skins.find((s) => s.cid === cid);
+      if (sk && sk.tier > maxTier) maxTier = sk.tier;
+    }
+    if (maxTier >= 5) return 3; // NOVA (triple fireball)
+    if (maxTier >= 3) return 2; // PLASMA (piercing blast)
+    if (maxTier >= 1) return 1; // DOUBLE (twin fireball)
+    return 0; // SINGLE
+  };
+
+  const getActiveWeaponMode = (): number => {
+    const maxUnlocked = getMaxUnlockedWeaponMode();
+    if (saveState.weaponMode === undefined) {
+      saveState.weaponMode = maxUnlocked;
+    }
+    return Math.min(saveState.weaponMode, maxUnlocked);
+  };
+
+  const getTodayDateKey = (): string => {
+    const d = new Date();
+    return (
+      d.getFullYear() +
+      "-" +
+      String(d.getMonth() + 1).padStart(2, "0") +
+      "-" +
+      String(d.getDate()).padStart(2, "0")
+    );
+  };
+
   let mana =
     saveState.mana > 0 ? Math.min(saveState.mana, max_mana) : max_mana;
   let health =
@@ -389,7 +437,7 @@ export function startMageGame(
 
   const info_panel = new Element({
     width: "260px",
-    height: "242px",
+    height: "272px",
     background: "rgba(255,255,255,0.88)",
     borderRadius: "15px",
     position: "absolute",
@@ -425,7 +473,7 @@ export function startMageGame(
 
   const info_content = new Element({
     width: "234px",
-    height: "215px",
+    height: "248px",
     position: "absolute",
     left: "12px",
     top: "10px",
@@ -464,13 +512,14 @@ export function startMageGame(
 
     const dmgDesc =
       activeSkin.tier === 0 ? "2 HITS = 1 KILL" : "1 HIT = 1 KILL";
+    const wpnName = WEAPON_NAMES[getActiveWeaponMode()] || "SINGLE";
 
     const statsBox = document.createElement("div");
     statsBox.style.background = "rgba(0,0,0,0.85)";
     statsBox.style.color = "#0f0";
     statsBox.style.padding = "6px";
     statsBox.style.borderRadius = "6px";
-    statsBox.style.lineHeight = "14px";
+    statsBox.style.lineHeight = "13px";
     statsBox.style.marginBottom = "6px";
     statsBox.innerHTML =
       "DEVICE ID: <span style='color:#ff0'>" +
@@ -478,8 +527,10 @@ export function startMageGame(
       "</span>" +
       "<br/>STAGE: " +
       modeLabel +
-      "<br/>HERO BODY: " +
+      "<br/>HERO: " +
       activeSkin.name +
+      " | SHOT: " +
+      wpnName +
       "<br/>HEART: " +
       health +
       "/" +
@@ -488,7 +539,9 @@ export function startMageGame(
       dmgDesc +
       "<br/>KILLS: " +
       saveState.totalKills +
-      " | BEST COINS: " +
+      " | BOSSES: " +
+      (saveState.bossesDefeated || 0) +
+      " | BEST: " +
       saveState.bestCoins;
     info_content.div.appendChild(statsBox);
 
@@ -506,7 +559,7 @@ export function startMageGame(
       b.style.borderRadius = "5px";
       b.style.padding = "5px 4px";
       b.style.fontFamily = "monospace";
-      b.style.fontSize = "10px";
+      b.style.fontSize = "9px";
       b.style.fontWeight = "bold";
       b.style.cursor = "pointer";
       b.addEventListener("click", onClick);
@@ -535,6 +588,65 @@ export function startMageGame(
         } else {
           load_level(level);
         }
+      })
+    );
+
+    const todayKey = getTodayDateKey();
+    const dailyReady = saveState.lastDailyClaimDay !== todayKey;
+    const streakNum = saveState.dailyStreak || 0;
+    btnGrid.appendChild(
+      makeRetroBtn(
+        dailyReady ? "DAILY CHEST!" : "STREAK: " + streakNum + " DAY",
+        dailyReady ? "#b8860b" : "#444",
+        () => {
+          const nowKey = getTodayDateKey();
+          if (saveState.lastDailyClaimDay === nowKey) {
+            toast.makeToast(
+              "Daily Chest already claimed today! (Streak: " +
+                (saveState.dailyStreak || 1) +
+                "d)",
+              1800
+            );
+            return;
+          }
+          const nextStreak = (saveState.dailyStreak || 0) + 1;
+          const rewardCoins = Math.min(500, nextStreak * 50);
+          saveState.lastDailyClaimDay = nowKey;
+          saveState.dailyStreak = nextStreak;
+          coin_counter += rewardCoins;
+          sound.playBuy();
+          updateCoinDisplay();
+          renderInfoPanel();
+          toast.makeToast(
+            "DAILY CHEST! +" +
+              rewardCoins +
+              " COINS (DAY " +
+              nextStreak +
+              " STREAK)!",
+            2200
+          );
+        }
+      )
+    );
+
+    btnGrid.appendChild(
+      makeRetroBtn("SHOT: " + wpnName, "#800040", () => {
+        const maxWpn = getMaxUnlockedWeaponMode();
+        if (maxWpn === 0) {
+          toast.makeToast(
+            "Unlock Pro Hero Skins in Shop to unlock Double, Plasma & Nova shots!",
+            2200
+          );
+          return;
+        }
+        saveState.weaponMode = ((saveState.weaponMode || 0) + 1) % (maxWpn + 1);
+        sound.playPowerUp();
+        persistProgress();
+        renderInfoPanel();
+        toast.makeToast(
+          "WEAPON MODE: " + WEAPON_NAMES[saveState.weaponMode] + " SHOT!",
+          1400
+        );
       })
     );
 
@@ -1278,6 +1390,7 @@ export function startMageGame(
     const isUnlocked = saveState.unlockedSkins.includes(sk.cid);
     if (isUnlocked) {
       saveState.activeSkinCid = sk.cid;
+      saveState.weaponMode = getMaxUnlockedWeaponMode();
       applySkinAttributes(sk, true);
       sound.playBuy();
       persistProgress();
@@ -1295,6 +1408,7 @@ export function startMageGame(
       coin_counter -= sk.cost;
       saveState.unlockedSkins.push(sk.cid);
       saveState.activeSkinCid = sk.cid;
+      saveState.weaponMode = getMaxUnlockedWeaponMode();
       applySkinAttributes(sk, true);
       sound.playBuy();
       updateCoinDisplay();
@@ -1757,6 +1871,24 @@ export function startMageGame(
         currentSkin,
         effMirror
       );
+
+      // Orbiting 4-pixel retro sparkles when a temporary Power-Up is active (no boxes!)
+      if (activePowerUp && Date.now() < activePowerUp.expiresAt) {
+        const t = Date.now() / 140;
+        const pColor =
+          activePowerUp.type === "shield"
+            ? "#00ffcc"
+            : activePowerUp.type === "rapid"
+              ? "#ff9900"
+              : "#ffff00";
+        ctx.fillStyle = pColor;
+        for (let k = 0; k < 4; k++) {
+          const ang = t + (k * Math.PI) / 2;
+          const px = Math.round(x + Math.cos(ang) * 14);
+          const py = Math.round(y + Math.sin(ang) * 14);
+          ctx.fillRect(px - 1, py - 1, 3, 3);
+        }
+      }
     };
 
     const min = function (u: number, v: number) {
@@ -1818,7 +1950,11 @@ export function startMageGame(
         if (this.at_wall && !this.on_ground) this.set_cycle(data.mage.wall);
         if (this.on_ground && dx !== 0) this.set_cycle(data.mage.walk);
 
-        const shootCooldown = Math.max(110, 260 - currentSkin.tier * 20);
+        const rapidActive = isPowerUpActive("rapid");
+        const baseCooldown = Math.max(110, 260 - currentSkin.tier * 20);
+        const shootCooldown = rapidActive
+          ? Math.max(70, Math.round(baseCooldown * 0.5))
+          : baseCooldown;
         if (keyboard.shooting || joystick.shoot || this.shot) {
           this.shoot(shootCooldown);
           this.set_cycle(data.mage.shoot);
@@ -1840,8 +1976,11 @@ export function startMageGame(
     };
 
     this.shoot = function (cooldown: number) {
-      if (!this.shot && mana > 0 && !paused) {
-        mana--;
+      const rapidFreeMana = isPowerUpActive("rapid");
+      if (!this.shot && (mana > 0 || rapidFreeMana) && !paused) {
+        if (!rapidFreeMana) {
+          mana--;
+        }
         sound.playShoot();
         update_stats();
         this.shot = true;
@@ -1851,13 +1990,69 @@ export function startMageGame(
           a.shot = false;
         };
         setTimeout(reload, cooldown);
-        const bullet = new (MageBullet as any)(
-          this.pos,
-          this.mirror,
-          currentSkin.tier,
-          currentSkin.armorColor
-        );
-        mage_bullets.push(bullet);
+
+        const wpnMode = getActiveWeaponMode();
+        if (wpnMode === 1) {
+          // DOUBLE TWIN FIREBALL
+          mage_bullets.push(
+            new (MageBullet as any)(
+              { x: this.pos.x, y: this.pos.y - 5 },
+              this.mirror,
+              currentSkin.tier,
+              currentSkin.armorColor,
+              wpnMode
+            )
+          );
+          mage_bullets.push(
+            new (MageBullet as any)(
+              { x: this.pos.x, y: this.pos.y + 5 },
+              this.mirror,
+              currentSkin.tier,
+              currentSkin.armorColor,
+              wpnMode
+            )
+          );
+        } else if (wpnMode === 3) {
+          // TITAN NOVA (3-shot burst)
+          mage_bullets.push(
+            new (MageBullet as any)(
+              { x: this.pos.x, y: this.pos.y },
+              this.mirror,
+              currentSkin.tier,
+              currentSkin.armorColor,
+              wpnMode
+            )
+          );
+          mage_bullets.push(
+            new (MageBullet as any)(
+              { x: this.pos.x, y: this.pos.y - 7 },
+              this.mirror,
+              currentSkin.tier,
+              currentSkin.armorColor,
+              wpnMode
+            )
+          );
+          mage_bullets.push(
+            new (MageBullet as any)(
+              { x: this.pos.x, y: this.pos.y + 7 },
+              this.mirror,
+              currentSkin.tier,
+              currentSkin.armorColor,
+              wpnMode
+            )
+          );
+        } else {
+          // SINGLE (0) or PIERCING PLASMA (2)
+          mage_bullets.push(
+            new (MageBullet as any)(
+              this.pos,
+              this.mirror,
+              currentSkin.tier,
+              currentSkin.armorColor,
+              wpnMode
+            )
+          );
+        }
       }
     };
   }
@@ -1866,23 +2061,25 @@ export function startMageGame(
 
   /* </Mage class> */
 
-  /* <Enemy class (2 HP so Starter takes 2 hits, Pro Skins deal 2 damage = 1-hit kill)> */
+  /* <Enemy & Giant Stage Boss class (Normal Enemy = 2 HP; Boss = 10 HP with pixel crown & coin shower)> */
 
-  function Enemy(this: any, x: number, y: number) {
+  function Enemy(this: any, x: number, y: number, isBoss = false) {
     (Sprite as any).call(this);
-    this.size = 24;
-    this.hp = 2; // Normal level hero (1 dmg) needs 2 hits; unlocked skins (2+ dmg) destroy in 1 hit!
+    this.isBoss = isBoss;
+    this.size = isBoss ? 34 : 24;
+    this.maxHp = isBoss ? 10 : 2;
+    this.hp = this.maxHp; // Normal hero (1 dmg) needs 2 hits on normal enemy; unlocked skins (2 dmg) destroy normal enemy in 1 hit!
     this.pos = {
       x: (x + 0.5) * map.tile_size + (map.tile_size - this.size) / 2,
       y: (y + 0.5) * map.tile_size + (map.tile_size - this.size) / 2,
     };
 
     this.mirror = false;
-    const color = Math.floor(4 * Math.random());
+    const color = isBoss ? 0 : Math.floor(4 * Math.random());
 
     this.create = function () {
       this.id = get_id();
-      this.set_cycle(data.enemy[color], 300);
+      this.set_cycle(data.enemy[color], isBoss ? 220 : 300);
       map.data.foreground[this.id] = this;
 
       const a = this;
@@ -1901,9 +2098,42 @@ export function startMageGame(
     };
 
     this.draw = function (dx: number, dy: number) {
-      this.blit(dx - this.size / 2, dy - this.size / 2, this.mirror);
-      // Show subtle damage indicator when wounded (1/2 HP left)
-      if (this.hp === 1) {
+      this.blit(
+        dx - this.size / 2,
+        dy - this.size / 2,
+        this.mirror,
+        this.size,
+        this.size
+      );
+
+      if (this.isBoss) {
+        // Draw retro pixel-art golden boss crown on top of Boss head
+        const crownY = Math.round(dy - this.size / 2 - 4);
+        ctx.fillStyle = "#ffd700";
+        ctx.fillRect(Math.round(dx - 7), crownY, 14, 3);
+        ctx.fillRect(Math.round(dx - 7), crownY - 3, 3, 3);
+        ctx.fillRect(Math.round(dx - 1), crownY - 4, 3, 4);
+        ctx.fillRect(Math.round(dx + 4), crownY - 3, 3, 3);
+        ctx.fillStyle = "#f00";
+        ctx.fillRect(Math.round(dx), crownY, 2, 2);
+
+        // Retro Boss HP Bar
+        const barW = 28;
+        const barX = Math.round(dx - barW / 2);
+        const barY = crownY - 9;
+        ctx.fillStyle = "#000";
+        ctx.fillRect(barX - 1, barY - 1, barW + 2, 5);
+        ctx.fillStyle = "#900";
+        ctx.fillRect(barX, barY, barW, 3);
+        ctx.fillStyle = "#0f0";
+        ctx.fillRect(
+          barX,
+          barY,
+          Math.max(0, Math.round((this.hp / this.maxHp) * barW)),
+          3
+        );
+      } else if (this.hp === 1) {
+        // Show subtle damage indicator when normal enemy is wounded (1/2 HP left)
         ctx.fillStyle = "#f00";
         ctx.fillRect(dx - 8, dy - this.size / 2 - 4, 16, 2);
         ctx.fillStyle = "#0f0";
@@ -1925,12 +2155,15 @@ export function startMageGame(
     pos: { x: number; y: number },
     mirror: boolean,
     skinTier = 0,
-    auraColor = "#f0f"
+    auraColor = "#f0f",
+    weaponMode = 0
   ) {
     (Sprite as any).call(this);
     this.pos = { x: pos.x, y: pos.y };
     this.skinTier = skinTier;
+    this.weaponMode = weaponMode;
     this.damage = skinTier === 0 ? 1 : 2; // 1 damage on starter (2 hits to kill), 2 damage after 1st skin (1 hit to kill)
+    this.pierceLeft = weaponMode >= 2 ? 2 : 1; // Plasma & Nova shots can pierce through enemies!
     this.auraColor = auraColor;
     this.size = Math.min(34, 22 + skinTier);
     this.mirror = mirror;
@@ -1940,7 +2173,7 @@ export function startMageGame(
       this.set_cycle(data.bullet.move, 500);
       map.data.foreground[this.id] = this;
       const a = this;
-      const speedDivisor = Math.max(2.0, 3.0 - skinTier * 0.12);
+      const speedDivisor = Math.max(1.85, 3.0 - skinTier * 0.12);
       this.interval = new Interval(function () {
         a.pos.x += map.tile_size / (a.mirror ? -speedDivisor : speedDivisor);
       }, 16);
@@ -1954,6 +2187,12 @@ export function startMageGame(
         this.size,
         this.size
       );
+      // Add crisp retro pixel core for Plasma (2) and Titan Nova (3) shots
+      if (this.weaponMode >= 2) {
+        const tailDir = this.mirror ? 1 : -1;
+        ctx.fillStyle = this.weaponMode === 3 ? "#ffd700" : "#00ffff";
+        ctx.fillRect(Math.round(x + tailDir * 6) - 2, Math.round(y) - 2, 4, 4);
+      }
     };
 
     this.create();
@@ -1981,6 +2220,73 @@ export function startMageGame(
   Coin.prototype = Object.create(Sprite.prototype);
 
   /* </Coin class> */
+
+  /* <Retro Power-Up Pickup class (Magnet 2x Coins, Rapid Fire, Invincible Shield)> */
+
+  function PowerUp(
+    this: any,
+    worldPxX: number,
+    worldPxY: number,
+    pType?: "magnet" | "rapid" | "shield"
+  ) {
+    const types: ("magnet" | "rapid" | "shield")[] = [
+      "magnet",
+      "rapid",
+      "shield",
+    ];
+    this.type = pType || types[Math.floor(Math.random() * types.length)];
+    this.pos = { x: worldPxX, y: worldPxY };
+    this.size = 16;
+    this.id = get_id();
+    this.spawnTime = Date.now();
+
+    this.update_animation = function () {};
+    this.update = function () {};
+
+    this.draw = function (dx: number, dy: number) {
+      const bob = Math.round(Math.sin((Date.now() - this.spawnTime) / 180) * 3);
+      const px = Math.round(dx - 7);
+      const py = Math.round(dy - 7 + bob);
+
+      // Retro pixel token icon (no outer boxes, pure 8-bit pixel shape)
+      const mainColor =
+        this.type === "magnet"
+          ? "#ffd700"
+          : this.type === "rapid"
+            ? "#ff6600"
+            : "#00ffcc";
+
+      ctx.fillStyle = "#000";
+      ctx.fillRect(px + 2, py, 10, 14);
+      ctx.fillRect(px, py + 2, 14, 10);
+
+      ctx.fillStyle = mainColor;
+      ctx.fillRect(px + 3, py + 1, 8, 12);
+      ctx.fillRect(px + 1, py + 3, 12, 8);
+
+      // 8-bit pixel letter symbol inside pickup (M / R / S)
+      ctx.fillStyle = "#000";
+      if (this.type === "magnet") {
+        // U-shaped pixel magnet
+        ctx.fillRect(px + 4, py + 4, 2, 6);
+        ctx.fillRect(px + 8, py + 4, 2, 6);
+        ctx.fillRect(px + 4, py + 8, 6, 2);
+      } else if (this.type === "rapid") {
+        // Pixel lightning bolt
+        ctx.fillRect(px + 7, py + 3, 3, 3);
+        ctx.fillRect(px + 5, py + 6, 4, 2);
+        ctx.fillRect(px + 4, py + 8, 3, 3);
+      } else {
+        // Pixel shield cross
+        ctx.fillRect(px + 6, py + 3, 2, 8);
+        ctx.fillRect(px + 3, py + 6, 8, 2);
+      }
+    };
+
+    map.data.foreground[this.id] = this;
+  }
+
+  /* </Retro Power-Up Pickup class> */
 
   /* <Map class (Supports Campaign Maps + Endless 4-Directional Real-Time Chunked Infinite World + Infinite Seamless Background)> */
 
@@ -2037,6 +2343,55 @@ export function startMageGame(
           );
         }
       }
+
+      // If this is a Secret Treasure Brick (tile 6), draw subtle retro golden pixel flecks
+      if (Math.abs(tile_id) === 6) {
+        drawCtx.fillStyle = "#ffd700";
+        drawCtx.fillRect(pixelX + 6, pixelY + 6, 3, 3);
+        drawCtx.fillRect(pixelX + 20, pixelY + 14, 3, 3);
+        drawCtx.fillRect(pixelX + 12, pixelY + 22, 3, 3);
+      }
+    };
+
+    /**
+     * Breaks a Secret Treasure Brick (tile 6) at world tile coordinates (tx, ty),
+     * turning it into open air (0) and updating the rendered chunk/level canvas.
+     */
+    this.breakSecretTile = function (tx: number, ty: number): boolean {
+      if (saveState.infiniteModeActive) {
+        const cx = Math.floor(tx / CHUNK_SIZE);
+        const cy = Math.floor(ty / CHUNK_SIZE);
+        const lx = ((tx % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
+        const ly = ((ty % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
+        const chunk = this.ensureInfiniteChunk(cx, cy);
+        if (chunk.data.tiles[ly][lx] === 6) {
+          chunk.data.tiles[ly][lx] = 0;
+          const cctx = chunk.canvas.getContext("2d");
+          if (cctx) {
+            cctx.clearRect(
+              lx * this.tile_size,
+              ly * this.tile_size,
+              this.tile_size,
+              this.tile_size
+            );
+          }
+          return true;
+        }
+        return false;
+      } else {
+        const row = this.data.background[ty];
+        if (row !== undefined && Number(row[tx]) === 6) {
+          if (typeof row === "string") {
+            this.data.background[ty] =
+              row.slice(0, tx) + "0" + row.slice(tx + 1);
+          } else if (Array.isArray(row)) {
+            row[tx] = 0;
+          }
+          this.create();
+          return true;
+        }
+        return false;
+      }
     };
 
     this.ensureInfiniteChunk = function (
@@ -2068,7 +2423,7 @@ export function startMageGame(
         this.infiniteChunks.set(key, chunk);
       }
 
-      // Spawn coins and enemies for this chunk the first time the player approaches it
+      // Spawn coins, enemies, and stage bosses for this chunk the first time the player approaches it
       if (
         saveState.infiniteModeActive &&
         !this.spawnedChunkEntities.has(key)
@@ -2088,7 +2443,12 @@ export function startMageGame(
         }
         for (const eSpawn of chunk.data.enemies) {
           enemies.push(
-            new (Enemy as any)(eSpawn.worldTileX, eSpawn.worldTileY)
+            new (Enemy as any)(eSpawn.worldTileX, eSpawn.worldTileY, false)
+          );
+        }
+        for (const bSpawn of chunk.data.bosses) {
+          enemies.push(
+            new (Enemy as any)(bSpawn.worldTileX, bSpawn.worldTileY, true)
           );
         }
       }
@@ -2921,7 +3281,7 @@ export function startMageGame(
       for (const y in m) {
         for (const x in m[y]) {
           const ny = parseInt(y) + 1;
-          if (m[ny] && m[y][x] == 0 && m[ny][x] == 1) {
+          if (m[ny] && m[y][x] == 0 && (m[ny][x] == 1 || m[ny][x] == 6)) {
             indices.push([parseInt(x), ny - 1]);
           }
         }
@@ -2930,8 +3290,13 @@ export function startMageGame(
       for (let i = 0; i < v; i++) {
         if (indices.length > 0) {
           const pos = choice(indices);
-          enemies.push(new (Enemy as any)(pos[0], pos[1]));
+          enemies.push(new (Enemy as any)(pos[0], pos[1], false));
         }
+      }
+      // Spawn 1 Stage Boss in Campaign levels on a valid platform
+      if (indices.length > 0) {
+        const bossPos = indices[Math.floor(indices.length * 0.75)];
+        enemies.push(new (Enemy as any)(bossPos[0], bossPos[1], true));
       }
     } else {
       for (const y in m) {
@@ -2942,9 +3307,36 @@ export function startMageGame(
         }
       }
 
-      for (const i in indices) {
-        enemies.push(new (Enemy as any)(indices[i][0], indices[i][1]));
+      for (let idx = 0; idx < indices.length; idx++) {
+        const isStageBoss = idx === indices.length - 1 && indices.length > 1;
+        enemies.push(
+          new (Enemy as any)(indices[idx][0], indices[idx][1], isStageBoss)
+        );
       }
+    }
+  };
+
+  const seedCampaignSecretBricks = function (bg: string[]) {
+    const candidates: [number, number][] = [];
+    for (let y = 2; y < bg.length - 2; y++) {
+      const row = bg[y];
+      for (let x = 2; x < row.length - 2; x++) {
+        if (
+          row[x] === "1" &&
+          (row[x - 1] === "0" || row[x + 1] === "0") &&
+          bg[y - 1][x] === "1"
+        ) {
+          candidates.push([x, y]);
+        }
+      }
+    }
+    const step = Math.max(1, Math.floor(candidates.length / 4));
+    let placed = 0;
+    for (let i = step; i < candidates.length && placed < 3; i += step) {
+      const [sx, sy] = candidates[i];
+      const r = bg[sy];
+      bg[sy] = r.slice(0, sx) + "6" + r.slice(sx + 1);
+      placed++;
     }
   };
 
@@ -2969,6 +3361,13 @@ export function startMageGame(
     }
   };
 
+  const spawnCoinAtTile = function (tx: number, ty: number) {
+    const coin = new (Coin as any)(tx, ty);
+    coin.set_cycle(data.coin.idle, 150 + Math.floor(Math.random() * 50));
+    map.data.foreground[coin.id] = coin;
+    coins.push(coin);
+  };
+
   const delete_all_coins = function () {
     for (const i in coins) {
       delete coins[i].interval;
@@ -2991,6 +3390,13 @@ export function startMageGame(
       delete map.data.foreground[enemies[i].id];
     }
     enemies = [];
+  };
+
+  const delete_all_powerups = function () {
+    for (const i in powerups) {
+      delete map.data.foreground[powerups[i].id];
+    }
+    powerups = [];
   };
 
   /* </Class functions> */
@@ -3173,38 +3579,103 @@ export function startMageGame(
 
   /* </Mage - Block collision> */
 
-  /* <Mage - Coin collision> */
+  /* <Mage - Coin & Power-Up collision (Supports 2x Coin Magnet pull)> */
 
   const handle_mage_coins_collisions = function () {
     const mage_pos = get_index(mage.pos);
-    for (let i = 0; i < coins.length; i++) {
-      const coin_pos = [coins[i].pos.x, coins[i].pos.y];
+    const magnetOn = isPowerUpActive("magnet");
+    const gainPerCoin = magnetOn ? 2 : 1;
+
+    for (let i = coins.length - 1; i >= 0; i--) {
+      const cObj = coins[i];
+
+      // If 2x Coin Magnet is active, pull nearby coins within 165px straight toward Huck
+      if (magnetOn && !paused) {
+        const dx = mage.pos.x - cObj.coords.x;
+        const dy = mage.pos.y - cObj.coords.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist < 165 && dist > 4) {
+          cObj.coords.x += (dx / dist) * 5.5;
+          cObj.coords.y += (dy / dist) * 5.5;
+          cObj.pos.x = Math.floor(cObj.coords.x / map.tile_size);
+          cObj.pos.y = Math.floor(cObj.coords.y / map.tile_size);
+        }
+      }
+
+      const coin_pos = [cObj.pos.x, cObj.pos.y];
       if (coin_pos[0] === mage_pos[0] && coin_pos[1] === mage_pos[1]) {
-        coin_counter++;
+        coin_counter += gainPerCoin;
         sound.playCoin();
         updateCoinDisplay();
-        delete map.data.foreground[coins[i].id];
-        delete coins[i].interval;
+        delete map.data.foreground[cObj.id];
+        delete cObj.interval;
         coins.splice(i, 1);
         spawn_coins(1);
         break;
       }
     }
+
+    // Check Power-Up pickups
+    for (let i = powerups.length - 1; i >= 0; i--) {
+      const pObj = powerups[i];
+      const dx = Math.abs(mage.pos.x - pObj.pos.x);
+      const dy = Math.abs(mage.pos.y - pObj.pos.y);
+      if (dx < 24 && dy < 24) {
+        activePowerUp = {
+          type: pObj.type,
+          expiresAt: Date.now() + 10000,
+        };
+        sound.playPowerUp();
+        delete map.data.foreground[pObj.id];
+        powerups.splice(i, 1);
+        const label =
+          pObj.type === "magnet"
+            ? "2X COIN MAGNET (10s)!"
+            : pObj.type === "rapid"
+              ? "RAPID FIRE + FREE PWR (10s)!"
+              : "LAVA & ENEMY SHIELD (10s)!";
+        toast.makeToast("POWER-UP: " + label, 1800);
+      }
+    }
   };
 
-  /* </Mage - Coin collision> */
+  /* </Mage - Coin & Power-Up collision> */
 
-  /* <Projectile collision (Normal hero takes 2 hits per enemy; unlocked skins take 1 hit per enemy)> */
+  /* <Projectile collision (Normal hero takes 2 hits per enemy; unlocked skins take 1 hit per enemy; breaks Secret Treasure Bricks)> */
 
   const handle_bullet_collision = function () {
-    for (let i = 0; i < mage_bullets.length; i++) {
+    for (let i = mage_bullets.length - 1; i >= 0; i--) {
       const m = mage_bullets[i];
+      if (!m) continue;
       const index = get_index(m.pos);
       const ix = index[0],
         iy = index[1];
 
-      /* wall collisions */
-      if (map.data.solid_tiles.includes(parseInt(map.get_tile(ix, iy)))) {
+      const hitTile = parseInt(map.get_tile(ix, iy));
+
+      /* Secret Cracked Treasure Brick (Tile 6) shatters when hit by fireball! */
+      if (Math.abs(hitTile) === 6) {
+        map.breakSecretTile(ix, iy);
+        sound.playBreakBrick();
+        saveState.secretsFound = (saveState.secretsFound || 0) + 1;
+        coin_counter += 8;
+        updateCoinDisplay();
+        spawnCoinAtTile(ix, iy);
+        const pDrop = new (PowerUp as any)(
+          (ix + 0.5) * map.tile_size,
+          (iy + 0.5) * map.tile_size
+        );
+        powerups.push(pDrop);
+        toast.makeToast("SECRET TREASURE WALL! +8 COINS & POWER-UP!", 1800);
+
+        delete m.interval;
+        delete map.data.foreground[m.id];
+        mage_bullets.splice(i, 1);
+        return;
+      }
+
+      /* Solid wall collisions */
+      if (map.data.solid_tiles.includes(hitTile)) {
         delete m.interval;
         delete map.data.foreground[m.id];
         mage_bullets.splice(i, 1);
@@ -3214,7 +3685,7 @@ export function startMageGame(
       /* coin collision */
       for (let j = 0; j < coins.length; j++) {
         if (coins[j].pos.x === ix && coins[j].pos.y === iy) {
-          coin_counter++;
+          coin_counter += isPowerUpActive("magnet") ? 2 : 1;
           sound.playCoin();
           updateCoinDisplay();
           delete map.data.foreground[coins[j].id];
@@ -3225,25 +3696,49 @@ export function startMageGame(
         }
       }
 
-      /* enemy collision: 2 hits to destroy on normal skin, 1 hit to destroy on all unlocked skins */
+      /* enemy & boss collision: 2 hits to destroy normal enemy on starter skin, 1 hit on unlocked skins */
       for (let j = enemies.length - 1; j >= 0; j--) {
         const e = enemies[j];
         const e_pos = get_index(e.pos);
         if (ix === e_pos[0] && iy === e_pos[1]) {
           e.hp -= m.damage;
+          m.pierceLeft = (m.pierceLeft || 1) - 1;
 
-          delete m.interval;
-          delete map.data.foreground[m.id];
-          mage_bullets.splice(i, 1);
+          if (m.pierceLeft <= 0) {
+            delete m.interval;
+            delete map.data.foreground[m.id];
+            mage_bullets.splice(i, 1);
+          }
 
           if (e.hp <= 0) {
+            const killedBoss = Boolean(e.isBoss);
+            const dropX = e.pos.x;
+            const dropY = e.pos.y;
             delete map.data.foreground[enemies[j].id];
             delete enemies[j].interval;
             enemies.splice(j, 1);
 
             saveState.totalKills++;
-            sound.playEnemyKill();
-            persistProgress();
+
+            if (killedBoss) {
+              saveState.bossesDefeated = (saveState.bossesDefeated || 0) + 1;
+              coin_counter += 25;
+              sound.playBossKill();
+              updateCoinDisplay();
+              // Boss drops a physical coin shower + guaranteed Power-Up
+              for (let ox = -1; ox <= 1; ox++) {
+                spawnCoinAtTile(e_pos[0] + ox, e_pos[1]);
+              }
+              powerups.push(new (PowerUp as any)(dropX, dropY));
+              toast.makeToast("BOSS DEFEATED! +25 BONUS COINS!", 2000);
+            } else {
+              sound.playEnemyKill();
+              // 35% chance for normal enemies to drop a Retro Power-Up
+              if (Math.random() < 0.35) {
+                powerups.push(new (PowerUp as any)(dropX, dropY));
+              }
+              persistProgress();
+            }
           } else {
             sound.playHit();
           }
@@ -3266,6 +3761,7 @@ export function startMageGame(
         e_pos[0] == m_pos[0] &&
         e_pos[1] == m_pos[1] &&
         !mage.invincible &&
+        !isPowerUpActive("shield") &&
         !paused
       ) {
         sound.playHit();
@@ -3429,6 +3925,7 @@ export function startMageGame(
       [
         p[5],
         function () {
+          if (isPowerUpActive("shield")) return;
           sound.playHit();
           health--;
           update_stats();
@@ -3446,9 +3943,10 @@ export function startMageGame(
           mage.vel.y = 0;
         },
       ],
+      [p[1], function () {}], // Tile 6: Secret Cracked Treasure Brick
     ];
 
-    mapInstance.data.solid_tiles = serverData.solidTiles;
+    mapInstance.data.solid_tiles = [...serverData.solidTiles, 6];
     mapInstance.enemy_tile = serverData.enemyTile;
     const img = new Image();
     img.src = serverData.backgroundUrl;
@@ -3466,6 +3964,7 @@ export function startMageGame(
     delete_all_coins();
     delete_all_enemies();
     delete_all_bullets();
+    delete_all_powerups();
 
     map.resetInfiniteChunks();
     map.offset = { x: 0, y: 0 };
@@ -3498,7 +3997,9 @@ export function startMageGame(
       }
       saveState.infiniteModeActive = false;
 
-      map.data.background = lvl.map;
+      const freshMap = [...lvl.map];
+      seedCampaignSecretBricks(freshMap);
+      map.data.background = freshMap;
       level = id;
       updateCoinDisplay();
 
@@ -3514,6 +4015,7 @@ export function startMageGame(
       delete_all_coins();
       delete_all_enemies();
       delete_all_bullets();
+      delete_all_powerups();
 
       spawn_coins(lvl.coins);
       spawn_enemies(lvl.enemies);
@@ -3549,6 +4051,11 @@ export function startMageGame(
     saveState.totalKills = restored.totalKills;
     saveState.bestCoins = restored.bestCoins;
     saveState.highestInfiniteFloor = restored.highestInfiniteFloor;
+    saveState.lastDailyClaimDay = restored.lastDailyClaimDay;
+    saveState.dailyStreak = restored.dailyStreak;
+    saveState.weaponMode = restored.weaponMode;
+    saveState.bossesDefeated = restored.bossesDefeated;
+    saveState.secretsFound = restored.secretsFound;
     const sk = getActiveSkin();
     applySkinAttributes(sk, false);
     updateCoinDisplay();
