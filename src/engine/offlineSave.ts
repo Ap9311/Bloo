@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-const DEVICE_FP_KEY = "huck_permanent_device_fp_v1";
+const DEVICE_FP_KEY = "huck_permanent_device_fp_v3";
 const SAVE_PREFIX = "huck_device_save_v2_";
 const LEGACY_SAVE_KEY = "mage_game_offline_save_v1";
 const BUNDLE_CACHE_KEY = "huck_offline_bundle_v2";
@@ -33,74 +33,52 @@ export interface OfflineSaveState {
 }
 
 /**
- * Computes a permanent, IP-independent hardware & canvas device fingerprint
- * so the device's save profile remains permanently bound to the physical device
- * even offline or across IP changes.
+ * Generates and permanently stores a 10-character uppercase alphanumeric Device ID
+ * (e.g. "7K9X2M4P8Q") bound to the device offline.
  */
 export function getPermanentDeviceFingerprint(): string {
   try {
     const cachedFp = localStorage.getItem(DEVICE_FP_KEY);
-    if (cachedFp && cachedFp.startsWith("HUCK-DEV-")) {
+    if (cachedFp && /^[A-Z0-9]{10}$/.test(cachedFp)) {
       return cachedFp;
     }
   } catch {
     // continue to compute
   }
 
+  const ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
   const nav = typeof navigator !== "undefined" ? navigator : ({} as Navigator);
   const scr = typeof screen !== "undefined" ? screen : ({} as Screen);
 
-  const components: string[] = [
-    nav.platform || "plat",
+  const seedParts = [
+    nav.platform || "P",
     String(nav.hardwareConcurrency || 4),
-    String((nav as unknown as { deviceMemory?: number }).deviceMemory || 4),
-    String(nav.maxTouchPoints || 0),
-    String(scr.colorDepth || 24),
-    String(Math.max(scr.width || 0, scr.height || 0)) +
-      "x" +
-      String(Math.min(scr.width || 0, scr.height || 0)),
-    Intl.DateTimeFormat().resolvedOptions().timeZone || "tz",
-  ];
+    String(scr.width || 640) + "x" + String(scr.height || 360),
+    Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    String(Date.now()),
+    String(Math.random()),
+  ].join("|");
 
-  try {
-    const canvas = document.createElement("canvas");
-    canvas.width = 120;
-    canvas.height = 32;
-    const ctx = canvas.getContext("2d");
-    if (ctx) {
-      ctx.textBaseline = "top";
-      ctx.font = "14px monospace";
-      ctx.fillStyle = "#f04";
-      ctx.fillRect(4, 4, 52, 20);
-      ctx.fillStyle = "#0f8";
-      ctx.fillText("HUCK-HW-FP", 8, 8);
-      components.push(canvas.toDataURL().slice(-64));
-    }
-  } catch {
-    components.push("no-canvas-fp");
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < seedParts.length; i++) {
+    hash ^= seedParts.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
   }
 
-  const raw = components.join("|");
-  let h1 = 0x811c9dc5;
-  let h2 = 0x01000193;
-  for (let i = 0; i < raw.length; i++) {
-    const c = raw.charCodeAt(i);
-    h1 ^= c;
-    h1 = Math.imul(h1, 0x01000193);
-    h2 ^= c;
-    h2 = Math.imul(h2, 0x811c9dc5);
+  let id = "";
+  for (let i = 0; i < 10; i++) {
+    hash ^= (hash << 13) ^ (i * 2654435761);
+    const randMix = Math.floor(Math.random() * 36);
+    const idx = (Math.abs(hash) + randMix) % ALPHABET.length;
+    id += ALPHABET[idx];
   }
 
-  const hex1 = (h1 >>> 0).toString(16).toUpperCase().padStart(8, "0");
-  const hex2 = (h2 >>> 0).toString(16).toUpperCase().padStart(8, "0");
-  const fingerprint = `HUCK-DEV-${hex1}-${hex2}`;
-
   try {
-    localStorage.setItem(DEVICE_FP_KEY, fingerprint);
+    localStorage.setItem(DEVICE_FP_KEY, id);
   } catch {
     // ignore
   }
-  return fingerprint;
+  return id;
 }
 
 function createDefaultSave(deviceId: string): OfflineSaveState {

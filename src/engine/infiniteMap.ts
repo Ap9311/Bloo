@@ -3,85 +3,153 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { LevelDefinition } from "../../server/gameData";
+export const CHUNK_SIZE = 16; // 16x16 tiles per chunk (512x512 px)
+
+export interface InfiniteChunkSpawn {
+  worldTileX: number;
+  worldTileY: number;
+}
+
+export interface InfiniteChunkData {
+  cx: number;
+  cy: number;
+  tiles: number[][]; // 16x16 tile IDs (0 = air, 1 = brick, 5 = lava)
+  coins: InfiniteChunkSpawn[];
+  enemies: InfiniteChunkSpawn[];
+}
 
 /**
- * Generates an endless procedural 64x48 dungeon map for Infinite Mode (unlocked at 5000 coins).
- * Each floor increases coin rewards and enemy challenges, with a portal at the top-right
- * that generates the next infinite dungeon stage seamlessly offline.
+ * Deterministic 2D hash so chunk (cx, cy) has consistent, engaging Gen-Z retro
+ * dungeon platforms, climbable staircases, treasure pockets, and enemy patrols.
  */
-export function generateInfiniteLevel(stageNum: number): LevelDefinition {
-  const width = 64;
-  const height = 40;
-  const grid: string[][] = [];
+function hashCoords(cx: number, cy: number, salt: number): number {
+  let h =
+    Math.imul(cx, 374761393) ^
+    Math.imul(cy, 668265263) ^
+    Math.imul(salt, 1442695041);
+  h = (h ^ (h >>> 13)) * 1274126177;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
 
-  for (let y = 0; y < height; y++) {
-    const row: string[] = [];
-    for (let x = 0; x < width; x++) {
-      if (y === 0 || y === height - 1 || x === 0 || x === width - 1) {
-        row.push("1");
-      } else {
-        row.push("0");
-      }
+/**
+ * Dynamically generates a 16x16 tile chunk at any (cx, cy) coordinate in infinite 2D space
+ * (up, down, left, or right) as the player approaches it.
+ * All 4 borders have guaranteed open passages and stepping ledges so the player can
+ * travel endlessly in every direction without ever hitting a boundary wall.
+ */
+export function generateInfiniteChunk(
+  cx: number,
+  cy: number,
+  sessionSeed = 777
+): InfiniteChunkData {
+  const tiles: number[][] = [];
+  for (let y = 0; y < CHUNK_SIZE; y++) {
+    const row: number[] = [];
+    for (let x = 0; x < CHUNK_SIZE; x++) {
+      row.push(0);
     }
-    grid.push(row);
+    tiles.push(row);
   }
 
-  // Deterministic-ish seeded random mixed with Math.random so every stage is fresh
-  let seed = stageNum * 9301 + 49297;
+  const coins: InfiniteChunkSpawn[] = [];
+  const enemies: InfiniteChunkSpawn[] = [];
+
+  let step = 1;
   const rand = () => {
-    seed = (seed * 9301 + 49297) % 233280;
-    return (seed / 233280 + Math.random()) / 2;
+    step++;
+    return hashCoords(cx, cy, sessionSeed + step * 31);
   };
 
-  // Build multi-tiered platforms from bottom to top
-  for (let y = height - 4; y >= 4; y -= 3) {
-    let x = 2;
-    while (x < width - 4) {
-      const platLen = 4 + Math.floor(rand() * 8);
-      const gapLen = 2 + Math.floor(rand() * 4);
-      for (let px = x; px < Math.min(width - 2, x + platLen); px++) {
-        grid[y][px] = "1";
-        // Occasional enemy spawn above solid platform
-        if (px > x && px < x + platLen - 1 && y > 5 && rand() < 0.16) {
-          grid[y - 1][px] = "9";
+  // Origin chunk (0, 0) has a welcoming central platform where Huck spawns
+  if (cx === 0 && cy === 0) {
+    for (let x = 3; x <= 12; x++) {
+      tiles[10][x] = 1;
+    }
+    for (let x = 1; x <= 4; x++) {
+      tiles[6][x] = 1;
+    }
+    for (let x = 11; x <= 14; x++) {
+      tiles[6][x] = 1;
+    }
+    for (let x = 5; x <= 10; x++) {
+      tiles[3][x] = 1;
+    }
+    for (let x = 2; x <= 6; x++) {
+      tiles[14][x] = 1;
+    }
+    for (let x = 9; x <= 13; x++) {
+      tiles[14][x] = 1;
+    }
+    coins.push(
+      { worldTileX: 5, worldTileY: 2 },
+      { worldTileX: 8, worldTileY: 2 },
+      { worldTileX: 10, worldTileY: 2 },
+      { worldTileX: 2, worldTileY: 5 },
+      { worldTileX: 13, worldTileY: 5 }
+    );
+    return { cx, cy, tiles, coins, enemies };
+  }
+
+  // Build 4 vertical tiers per chunk (rows 3, 7, 11, 14) so jumping up/down is always reachable
+  const rows = [3, 7, 11, 14];
+  for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+    const ry = rows[rIdx];
+    let x = 1 + Math.floor(rand() * 2);
+    while (x < CHUNK_SIZE - 2) {
+      const platLen = 3 + Math.floor(rand() * 5);
+      const gapLen = 2 + Math.floor(rand() * 3);
+      const endX = Math.min(CHUNK_SIZE - 1, x + platLen);
+
+      for (let px = x; px < endX; px++) {
+        tiles[ry][px] = 1;
+      }
+
+      // Add occasional vertical wall pillar for wall-jumping fun
+      if (platLen >= 5 && ry >= 7 && rand() < 0.35) {
+        const pillarX = x + Math.floor(platLen / 2);
+        tiles[ry - 1][pillarX] = 1;
+        tiles[ry - 2][pillarX] = 1;
+      }
+
+      // Add occasional glowing lava block in the middle of long platforms
+      if (platLen >= 6 && rand() < 0.22) {
+        const lavaX = x + Math.floor(platLen / 2);
+        tiles[ry][lavaX] = 5;
+      }
+
+      // Spawn coins along or above platforms
+      if (rand() < 0.75) {
+        const coinX = cx * CHUNK_SIZE + x + Math.floor((endX - x) / 2);
+        const coinY = cy * CHUNK_SIZE + (ry - 1);
+        coins.push({ worldTileX: coinX, worldTileY: coinY });
+      }
+      if (platLen >= 5 && rand() < 0.55) {
+        const coinX2 = cx * CHUNK_SIZE + x + 1;
+        const coinY2 = cy * CHUNK_SIZE + (ry - 2);
+        coins.push({ worldTileX: coinX2, worldTileY: coinY2 });
+      }
+
+      // Spawn patrolling enemy on solid platform (never on lava)
+      if (platLen >= 4 && rand() < 0.52) {
+        const enemyLocalX = x + 1;
+        if (tiles[ry][enemyLocalX] === 1 && tiles[ry - 1][enemyLocalX] === 0) {
+          enemies.push({
+            worldTileX: cx * CHUNK_SIZE + enemyLocalX,
+            worldTileY: cy * CHUNK_SIZE + (ry - 1),
+          });
         }
       }
-      // Occasional lava hazard in middle of long platform
-      if (platLen >= 8 && y < height - 6 && rand() < 0.25) {
-        const lavaMid = Math.min(width - 4, x + Math.floor(platLen / 2));
-        grid[y][lavaMid] = "5";
-      }
+
       x += platLen + gapLen;
     }
   }
 
-  // Safe spawn platform at bottom-left
-  const startX = 3;
-  const startY = height - 2;
-  for (let sx = 1; sx <= 8; sx++) {
-    grid[height - 1][sx] = "1";
-    grid[height - 2][sx] = "0";
-    grid[height - 3][sx] = "0";
-  }
+  // Ensure smooth cross-chunk connectors on left/right/top/bottom edges so player can always climb & cross
+  tiles[7][0] = 1;
+  tiles[7][CHUNK_SIZE - 1] = 1;
+  tiles[14][0] = 1;
+  tiles[14][CHUNK_SIZE - 1] = 1;
 
-  // Exit portal (tile 2) at top-right on a safe platform
-  const endX = width - 3;
-  const endY = 3;
-  for (let ex = width - 9; ex <= width - 2; ex++) {
-    grid[4][ex] = "1";
-    grid[3][ex] = "0";
-    grid[2][ex] = "0";
-  }
-  grid[endY][endX] = "2";
-
-  return {
-    cost: 0,
-    unlocked: true,
-    start: { x: startX, y: startY },
-    end: { x: endX, y: endY },
-    coins: Math.min(80, 35 + stageNum * 5),
-    enemies: [9],
-    map: grid.map((r) => r.join("")),
-  };
+  return { cx, cy, tiles, coins, enemies };
 }
+

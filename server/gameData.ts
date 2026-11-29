@@ -77,7 +77,7 @@ export function getServerGameData(): GameDataBundle {
     logoUrl: "/huck-logo.png",
     backgroundUrl: "/assets/game/bg.jpg",
     prices: {
-      hp: 10,
+      hp: 5,
       mp: 1,
       infiniteMap: 5000,
     },

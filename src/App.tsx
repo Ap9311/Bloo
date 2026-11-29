@@ -27,7 +27,7 @@ function decodeBundle(base64Payload: string, base64Key: string): GameDataBundle 
 export default function App() {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const { isInstallable, isIOS, install } = usePWAInstall();
   const [showInstallModal, setShowInstallModal] = useState(false);
   const deviceId = getPermanentDeviceFingerprint();
 
@@ -119,21 +119,6 @@ export default function App() {
           className="bg-black p-0 absolute left-0 top-0 -z-10 [image-rendering:pixelated]"
         />
       </div>
-
-      {/* Subtle top-left retro Install Huck Offline App pill when supported */}
-      {!isInstalled && isInstallable && (
-        <button
-          onClick={install}
-          className="fixed left-10 top-0.5 z-50 flex items-center gap-1 bg-black/85 text-lime-400 border border-lime-500/80 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold cursor-pointer hover:bg-lime-950"
-        >
-          <img
-            src="/huck-logo.png"
-            alt="Huck"
-            className="w-3.5 h-3.5 rounded-xs [image-rendering:pixelated]"
-          />
-          + INSTALL HUCK OFFLINE
-        </button>
-      )}
 
       {/* Retro Offline Install / Android APK / iOS Guide Modal */}
       {showInstallModal && (
