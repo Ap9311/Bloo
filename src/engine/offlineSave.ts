@@ -32,6 +32,7 @@ export interface OfflineSaveState {
   lastDailyClaimDay?: string;
   dailyStreak?: number;
   weaponMode?: number;
+  shotAmmo?: Record<number, number>;
   bossesDefeated?: number;
   secretsFound?: number;
   updatedAt: number;
@@ -108,6 +109,7 @@ function createDefaultSave(deviceId: string): OfflineSaveState {
     lastDailyClaimDay: "",
     dailyStreak: 0,
     weaponMode: 0,
+    shotAmmo: { 1: 0, 2: 0, 3: 0, 4: 0 },
     bossesDefeated: 0,
     secretsFound: 0,
     updatedAt: Date.now(),

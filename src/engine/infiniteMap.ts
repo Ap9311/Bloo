@@ -17,6 +17,7 @@ export interface InfiniteChunkData {
   coins: InfiniteChunkSpawn[];
   enemies: InfiniteChunkSpawn[];
   bosses: InfiniteChunkSpawn[];
+  flyingBosses: InfiniteChunkSpawn[];
 }
 
 /**
@@ -55,6 +56,7 @@ export function generateInfiniteChunk(
   const coins: InfiniteChunkSpawn[] = [];
   const enemies: InfiniteChunkSpawn[] = [];
   const bosses: InfiniteChunkSpawn[] = [];
+  const flyingBosses: InfiniteChunkSpawn[] = [];
 
   let step = 1;
   const rand = () => {
@@ -91,11 +93,19 @@ export function generateInfiniteChunk(
       { worldTileX: 2, worldTileY: 5 },
       { worldTileX: 13, worldTileY: 5 }
     );
-    return { cx, cy, tiles, coins, enemies, bosses };
+    return { cx, cy, tiles, coins, enemies, bosses, flyingBosses };
   }
 
   const chunkDist = Math.abs(cx) + Math.abs(cy);
   let bossSpawnedInChunk = false;
+
+  // When player goes UP (cy <= -1), Flying Dragon Bosses always patrol the upper skies!
+  if (cy <= -1) {
+    flyingBosses.push({
+      worldTileX: cx * CHUNK_SIZE + 8,
+      worldTileY: cy * CHUNK_SIZE + 5,
+    });
+  }
 
   // Build 4 vertical tiers per chunk (rows 3, 7, 11, 14) so jumping up/down is always reachable
   const rows = [3, 7, 11, 14];
@@ -139,11 +149,10 @@ export function generateInfiniteChunk(
         coins.push({ worldTileX: coinX2, worldTileY: coinY2 });
       }
 
-      // Spawn Giant Stage Boss every 2-3 chunks away from origin on wide platforms
+      // Spawn Giant Stage Boss on wide platforms
       if (
         !bossSpawnedInChunk &&
-        chunkDist >= 2 &&
-        chunkDist % 2 === 0 &&
+        chunkDist >= 1 &&
         platLen >= 5 &&
         ry >= 7 &&
         rand() < 0.65
@@ -177,6 +186,6 @@ export function generateInfiniteChunk(
   tiles[14][0] = 1;
   tiles[14][CHUNK_SIZE - 1] = 1;
 
-  return { cx, cy, tiles, coins, enemies, bosses };
+  return { cx, cy, tiles, coins, enemies, bosses, flyingBosses };
 }
 

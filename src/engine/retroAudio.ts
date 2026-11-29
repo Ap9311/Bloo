@@ -165,4 +165,28 @@ export class RetroSoundEngine {
       this.playTone(440, 1318.5, 0.3, "triangle", 0.09);
     }, 120);
   }
+
+  public playClick() {
+    this.playTone(740, 980, 0.05, "square", 0.05);
+  }
+
+  public playBossShoot() {
+    this.playTone(310, 95, 0.22, "sawtooth", 0.08);
+  }
+
+  public playTsarBoom() {
+    this.playTone(140, 38, 0.38, "sawtooth", 0.12);
+    setTimeout(() => {
+      this.playTone(95, 32, 0.32, "square", 0.1);
+    }, 90);
+  }
+
+  public playChestOpen() {
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((freq, idx) => {
+      setTimeout(() => {
+        this.playTone(freq, freq * 1.05, 0.16, "square", 0.08);
+      }, idx * 110);
+    });
+  }
 }
