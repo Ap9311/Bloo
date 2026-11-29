@@ -3,15 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { getServerGameData, type GameDataBundle } from "../server/gameData";
 import { startMageGame } from "./engine/mageEngine";
 import {
   cacheOfflineBundle,
   getCachedOfflineBundle,
-  getPermanentDeviceFingerprint,
 } from "./engine/offlineSave";
-import { usePWAInstall } from "./usePWAInstall";
 
 function decodeBundle(base64Payload: string, base64Key: string): GameDataBundle {
   const payloadBin = atob(base64Payload);
@@ -27,18 +25,6 @@ function decodeBundle(base64Payload: string, base64Key: string): GameDataBundle 
 export default function App() {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const { isInstallable, isIOS, install } = usePWAInstall();
-  const [showInstallModal, setShowInstallModal] = useState(false);
-  const deviceId = getPermanentDeviceFingerprint();
-
-  const installTriggerRef = useRef<() => void>(() => {});
-  installTriggerRef.current = () => {
-    if (isInstallable) {
-      install();
-    } else {
-      setShowInstallModal(true);
-    }
-  };
 
   useEffect(() => {
     let cleanupGame: (() => void) | undefined;
@@ -48,7 +34,7 @@ export default function App() {
     window.addEventListener("contextmenu", preventContext);
 
     async function initHuckOfflineFirst() {
-      // 1. Start IMMEDIATELY from embedded/cached bundle so opening the WebApp
+      // 1. Start IMMEDIATELY from embedded/cached bundle so opening the game
       // without internet never blocks, stalls, or shows an offline error screen.
       let initialData: GameDataBundle = getServerGameData();
       const cached = getCachedOfflineBundle();
@@ -64,8 +50,7 @@ export default function App() {
         cleanupGame = startMageGame(
           stageRef.current,
           canvasRef.current,
-          initialData,
-          () => installTriggerRef.current()
+          initialData
         );
       }
 
@@ -119,67 +104,6 @@ export default function App() {
           className="bg-black p-0 absolute left-0 top-0 -z-10 [image-rendering:pixelated]"
         />
       </div>
-
-      {/* Retro Offline Install / Android APK / iOS Guide Modal */}
-      {showInstallModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 font-mono">
-          <div className="w-full max-w-xs rounded-xl bg-neutral-900 border-2 border-red-500 p-4 text-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-neutral-700 pb-2">
-              <div className="flex items-center gap-2">
-                <img
-                  src="/huck-logo.png"
-                  alt="Huck"
-                  className="w-6 h-6 rounded [image-rendering:pixelated]"
-                />
-                <span className="text-xs font-bold text-lime-400">
-                  HUCK OFFLINE APP / APK
-                </span>
-              </div>
-              <button
-                onClick={() => setShowInstallModal(false)}
-                className="bg-red-600 text-white text-xs font-bold px-2 py-0.5 rounded cursor-pointer"
-              >
-                X
-              </button>
-            </div>
-            <div className="mt-3 text-[11px] leading-relaxed text-neutral-200 space-y-2">
-              <p className="text-[10px] text-amber-300 bg-black/60 p-1.5 rounded border border-amber-500/30">
-                PERMANENT DEVICE ID: <strong>{deviceId}</strong>
-              </p>
-              {isIOS ? (
-                <p>
-                  <strong>iPhone / iPad (100% Offline App):</strong>
-                  <br />
-                  1. Tap the <strong>Share</strong> icon in Safari.
-                  <br />
-                  2. Tap <strong>Add to Home Screen</strong>.
-                  <br />
-                  3. Open <strong>Huck</strong> from your Home Screen anytime
-                  even with Airplane Mode ON!
-                </p>
-              ) : (
-                <p>
-                  <strong>Android / Desktop (Offline WebApp &amp; APK):</strong>
-                  <br />
-                  1. Open your browser menu (⋮) and tap{" "}
-                  <strong>Install App</strong> or{" "}
-                  <strong>Add to Home Screen</strong>.
-                  <br />
-                  2. Our offline Service Worker caches the entire Huck engine,
-                  all bulky hero skins, 100-HP armor stats, and levels directly
-                  on your device so it launches without internet.
-                </p>
-              )}
-            </div>
-            <button
-              onClick={() => setShowInstallModal(false)}
-              className="mt-4 w-full rounded bg-red-600 py-1.5 text-xs font-bold text-white cursor-pointer"
-            >
-              PLAY HUCK
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

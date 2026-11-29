@@ -163,26 +163,52 @@ export function startMageGame(
     color: string;
   }[] = [];
   let powerups: any[] = [];
-  let activePowerUp: {
-    type: "magnet" | "rapid" | "shield" | "fly";
-    expiresAt: number;
-  } | null = null;
+  type PowerUpType = "magnet" | "rapid" | "shield" | "fly";
+  const POWERUP_DURATION_MS = 60000; // 1 full minute (60 seconds) per power unit
 
-  const POWERUP_DURATION_MS = 60000; // 1 full minute (60 seconds) for all power-up effects
+  const activePowerUps: Record<PowerUpType, number> = {
+    fly: saveState.activePowerUps?.fly || 0,
+    magnet: saveState.activePowerUps?.magnet || 0,
+    shield: saveState.activePowerUps?.shield || 0,
+    rapid: saveState.activePowerUps?.rapid || 0,
+  };
 
-  const isPowerUpActive = (
-    type: "magnet" | "rapid" | "shield" | "fly"
-  ): boolean => {
-    if (!activePowerUp) return false;
-    if (Date.now() > activePowerUp.expiresAt) {
-      activePowerUp = null;
-      return false;
+  const getPowerUpRemainingMs = (type: PowerUpType): number => {
+    const exp = activePowerUps[type] || 0;
+    const rem = exp - Date.now();
+    return rem > 0 ? rem : 0;
+  };
+
+  const isPowerUpActive = (type: PowerUpType): boolean => {
+    return getPowerUpRemainingMs(type) > 0;
+  };
+
+  const addPowerUpMinutes = (type: PowerUpType, minutes = 1): number => {
+    const now = Date.now();
+    const curExp = activePowerUps[type] || 0;
+    const base = curExp > now ? curExp : now;
+    const nextExp = base + Math.max(1, minutes) * POWERUP_DURATION_MS;
+    activePowerUps[type] = nextExp;
+    saveState.activePowerUps = { ...activePowerUps };
+    persistProgress();
+    return Math.ceil((nextExp - now) / 60000);
+  };
+
+  const formatPowerTimerShort = (type: PowerUpType): string => {
+    const remMs = getPowerUpRemainingMs(type);
+    if (remMs <= 0) return "";
+    const totalSec = Math.ceil(remMs / 1000);
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    if (mins > 0) {
+      return mins + "m" + (secs > 0 ? String(secs).padStart(2, "0") + "s" : "");
     }
-    return activePowerUp.type === type;
+    return secs + "s";
   };
 
   // 5 Logical Shot Types available to all players (paid per shot, or 100% FREE for Obsidian Behemoth & ULTRA TITAN HUCK)
   const WEAPON_NAMES = ["SINGLE", "DOUBLE", "NOVA", "PLASMA", "TSAR"];
+  const WEAPON_SHORT_NAMES = ["SNGL", "DBLE", "NOVA", "PLSM", "TSAR"];
   const WEAPON_COSTS = [0, 5, 5, 10, 15]; // Coins per shot: Single=0, Double=5, Nova=5, Plasma=10, Tsar=15
 
   // Every shot type is 100% FREE for ULTRA TITAN HUCK (tier 7) and OBSIDIAN BEHEMOTH (tier 6)
@@ -288,10 +314,8 @@ export function startMageGame(
     );
   };
 
-  let mana =
-    saveState.mana > 0 ? Math.min(saveState.mana, max_mana) : max_mana;
-  let health =
-    saveState.health > 0 ? Math.min(saveState.health, max_health) : max_health;
+  let mana = saveState.mana > 0 ? saveState.mana : max_mana;
+  let health = saveState.health > 0 ? saveState.health : max_health;
   let coin_counter = saveState.coins;
   let level = saveState.level || 1;
   const use_joystick = true;
@@ -323,6 +347,7 @@ export function startMageGame(
     saveState.mana = Math.max(0, mana);
     saveState.maxMana = max_mana;
     saveState.level = level;
+    saveState.activePowerUps = { ...activePowerUps };
     writeOfflineSave(saveState);
   };
 
@@ -770,8 +795,8 @@ export function startMageGame(
     const headerRow = document.createElement("div");
     headerRow.style.display = "flex";
     headerRow.style.alignItems = "center";
-    headerRow.style.gap = "5px";
-    headerRow.style.marginBottom = "4px";
+    headerRow.style.gap = "6px";
+    headerRow.style.marginBottom = "6px";
     headerRow.style.width = "204px";
     headerRow.style.overflow = "hidden";
 
@@ -786,11 +811,11 @@ export function startMageGame(
 
     const title = document.createElement("div");
     title.style.fontWeight = "bold";
-    title.style.fontSize = "11px";
+    title.style.fontSize = "12px";
     title.style.whiteSpace = "nowrap";
     title.style.overflow = "hidden";
     title.style.textOverflow = "ellipsis";
-    title.textContent = "HUCK - OFFLINE VAULT";
+    title.textContent = "HUCK - GAME MENU";
     headerRow.appendChild(title);
     info_content.div.appendChild(headerRow);
 
@@ -801,14 +826,24 @@ export function startMageGame(
     const wpnCost = getShotCost(wpnMode, activeSkin);
     const wpnCostStr = wpnCost === 0 ? "FREE" : wpnCost + "C";
 
+    const activePowersList: string[] = [];
+    if (isPowerUpActive("fly"))
+      activePowersList.push("FLY " + formatPowerTimerShort("fly"));
+    if (isPowerUpActive("magnet"))
+      activePowersList.push("2X " + formatPowerTimerShort("magnet"));
+    if (isPowerUpActive("shield"))
+      activePowersList.push("SHLD " + formatPowerTimerShort("shield"));
+    const activePowersText =
+      activePowersList.length > 0 ? activePowersList.join(" | ") : "NONE";
+
     const statsBox = document.createElement("div");
-    statsBox.style.background = "rgba(0,0,0,0.88)";
+    statsBox.style.background = "rgba(0,0,0,0.9)";
     statsBox.style.color = "#0f0";
-    statsBox.style.padding = "5px 6px";
+    statsBox.style.padding = "7px 8px";
     statsBox.style.borderRadius = "6px";
     statsBox.style.fontSize = "8.5px";
-    statsBox.style.lineHeight = "12px";
-    statsBox.style.marginBottom = "5px";
+    statsBox.style.lineHeight = "14px";
+    statsBox.style.marginBottom = "8px";
     statsBox.style.width = "236px";
     statsBox.style.boxSizing = "border-box";
     statsBox.style.overflow = "hidden";
@@ -820,26 +855,27 @@ export function startMageGame(
 
     statsBox.innerHTML =
       makeStatLine(
-        "DEVICE ID: <span style='color:#ff0'>" + deviceFingerprint + "</span>"
+        "PLAYER ID: <span style='color:#ff0'>" + deviceFingerprint + "</span>"
       ) +
-      makeStatLine("MODE: " + modeLabel) +
-      makeStatLine("HERO: " + activeSkin.name) +
+      makeStatLine("STAGE: " + modeLabel) +
+      makeStatLine("HERO: " + activeSkin.name + " (" + dmgDesc + ")") +
       makeStatLine(
         "SHOT: <span style='color:#0ff'>" +
           wpnName +
           " (" +
           wpnCostStr +
-          ")</span> | " +
-          dmgDesc
-      ) +
-      makeStatLine(
-        "HEART: " +
+          ")</span> | HP: " +
           health +
           "/" +
-          max_health +
-          " HP | KILLS: " +
+          max_health
+      ) +
+      makeStatLine(
+        "POWERS: <span style='color:#ff0'>" + activePowersText + "</span>"
+      ) +
+      makeStatLine(
+        "KILLS: " +
           saveState.totalKills +
-          " | BOSS: " +
+          " | BOSSES: " +
           (saveState.bossesDefeated || 0)
       );
     info_content.div.appendChild(statsBox);
@@ -847,7 +883,7 @@ export function startMageGame(
     const btnGrid = document.createElement("div");
     btnGrid.style.display = "grid";
     btnGrid.style.gridTemplateColumns = "1fr 1fr";
-    btnGrid.style.gap = "4px";
+    btnGrid.style.gap = "6px";
     btnGrid.style.width = "236px";
     btnGrid.style.boxSizing = "border-box";
 
@@ -857,9 +893,10 @@ export function startMageGame(
       b.style.background = bg;
       b.style.color = "#fff";
       b.style.border = "2px solid #000";
-      b.style.boxShadow = "inset -1px -1px 0 rgba(0,0,0,0.5), inset 1px 1px 0 rgba(255,255,255,0.25)";
-      b.style.borderRadius = "5px";
-      b.style.padding = "5px 3px";
+      b.style.boxShadow =
+        "inset -1px -1px 0 rgba(0,0,0,0.5), inset 1px 1px 0 rgba(255,255,255,0.25)";
+      b.style.borderRadius = "6px";
+      b.style.padding = "7px 4px";
       b.style.fontFamily = "monospace";
       b.style.fontSize = "8.5px";
       b.style.fontWeight = "bold";
@@ -943,43 +980,6 @@ export function startMageGame(
 
     btnGrid.appendChild(
       makeRetroBtn(
-        "SHOT: " + wpnName + " (" + wpnCostStr + ")",
-        "#800040",
-        () => {
-          saveState.weaponMode = ((saveState.weaponMode || 0) + 1) % 5;
-          sound.playPowerUp();
-          update_stats();
-          if (updateShootButtonVisual) updateShootButtonVisual();
-          refreshShopUI();
-          renderInfoPanel();
-          const newMode = getActiveWeaponMode();
-          const c = getShotCost(newMode);
-          toast.makeToast(
-            "SHOT: " +
-              WEAPON_NAMES[newMode] +
-              (c === 0 ? " (FREE!)" : " (" + c + " Coins/Shot)") +
-              (newMode === 4 ? " - Tap screen or shoot to strike!" : ""),
-            1800
-          );
-        }
-      )
-    );
-
-    btnGrid.appendChild(
-      makeRetroBtn("INSTALL APP/APK", "#0066aa", () => {
-        if (onTriggerInstall) {
-          onTriggerInstall();
-        } else {
-          toast.makeToast(
-            "Use browser menu -> 'Install App' / 'Add to Home Screen' for 100% offline play!",
-            3000
-          );
-        }
-      })
-    );
-
-    btnGrid.appendChild(
-      makeRetroBtn(
         saveState.infiniteModeActive ? "PLAY CAMPAIGN" : "INFINITE MODE",
         "#609",
         () => {
@@ -1001,16 +1001,6 @@ export function startMageGame(
     );
 
     info_content.div.appendChild(btnGrid);
-
-    const tip = document.createElement("div");
-    tip.style.marginTop = "4px";
-    tip.style.fontSize = "8px";
-    tip.style.color = "#111";
-    tip.style.whiteSpace = "nowrap";
-    tip.style.overflow = "hidden";
-    tip.style.textOverflow = "ellipsis";
-    tip.textContent = "Saved permanently to Device ID (100% Offline).";
-    info_content.div.appendChild(tip);
   };
 
   const questionmark = new Element({
@@ -1316,11 +1306,12 @@ export function startMageGame(
     max_health = sk.maxHp;
     max_mana = sk.maxMp;
     if (refillStats) {
-      health = max_health;
-      mana = max_mana;
+      // Preserve any stacked bulk HP/PWR if already higher than the skin's base max!
+      health = Math.max(health, max_health);
+      mana = Math.max(mana, max_mana);
     } else {
-      health = Math.min(max_health, Math.max(1, health));
-      mana = Math.min(max_mana, Math.max(1, mana));
+      health = Math.max(1, health);
+      mana = Math.max(1, mana);
     }
     data.mage = getMageCycles(sk.cid);
     if (mage) {
@@ -1351,83 +1342,31 @@ export function startMageGame(
 
   /* </Stats> */
 
-  /* <Shop (Row 1: Shots & PWR [Single Free, Double 5c, Nova 5c, Plasma 10c, Tsar 15c] | Row 2: Heart 5c & 1-Min Powers 30c [Fly, 2x Coin, Shield] | Row 3: Skins 100..2000c | Row 4: Infinite World 5000c)> */
+  /* <Shop (Simple & Visual Retro Shop: Bulk x1/x5/x10 | Heart HP & PWR | All 5 Shot Balls | All 3 Power Balls | Hero Skins | Infinite Map)> */
 
-  function ScrollSelector(
-    width: number,
-    height: number,
-    values: number[],
-    callback: (val: number) => void
-  ) {
-    const container = new Element({
-      scrollSnapType: "y mandatory",
-      overflowX: "hidden",
-      overflowY: "scroll",
-      width: width + "px",
-      height: height + "px",
-      borderRadius: "10px",
-    });
-
-    const tabs: Element[] = [];
-    for (let i = 0; i < values.length; i++) {
-      const value = values[i];
-      const tab = new Element({
-        width: width + "px",
-        height: height / 2 + "px",
-        background: "white",
-        color: "black",
-        lineHeight: height / 2 + 7 + "px",
-        textAlign: "center",
-        overflow: "hidden",
-        scrollSnapAlign: "center",
-        fontFamily: "monospace",
-      });
-      tab.text = value;
-      tab.div.setAttribute("value", String(value));
-      container.appendChild(tab);
-      tabs.push(tab);
-
-      if (i === 0) tab.div.style.borderTop = height / 4 + "px solid white";
-      if (i === values.length - 1)
-        tab.div.style.borderBottom = height / 4 + "px solid white";
-    }
-
-    container.add_event_listener("scroll", function () {
-      const s = container.div.scrollTop;
-      const i = Math.round(s / (height / 2));
-      if (i >= 0 && i < values.length && tabs[i]) {
-        container.value = values[i];
-        for (const j in tabs) tabs[j].div.style.fontWeight = "lighter";
-        tabs[i].div.style.fontWeight = "bolder";
-        callback(container.value);
-      }
-    });
-
-    container.value = values[0];
-    for (const j in tabs) tabs[j].div.style.fontWeight = "lighter";
-    tabs[0].div.style.fontWeight = "bolder";
-
-    container.tabs = tabs;
-
-    return container;
-  }
+  let shopBulkQty = 1; // 1, 5, or 10 (applies to HP, PWR, Shot Balls, and Power Minutes!)
 
   const shop_exit = new Element({
-    width: "26px",
-    height: "26px",
+    width: "24px",
+    height: "24px",
     position: "absolute",
-    right: "8px",
-    top: "8px",
-    background: "red",
+    right: "6px",
+    top: "6px",
+    background: "#e11d48",
     color: "#fff",
     borderRadius: "5px",
+    border: "2px solid #000",
+    boxShadow: "inset -1px -1px 0 #881337, inset 1px 1px 0 #fda4af",
     cursor: "pointer",
-    zIndex: "10",
+    zIndex: "15",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
   });
   shop_exit.text =
-    "<svg width='26px' height='26px'><path" +
-    " d='M6 6 l14 14 M20 6 L6 20' stroke='white' stroke-width" +
-    "='4'></path></svg>";
+    "<svg width='16px' height='16px'><path" +
+    " d='M3 3 l10 10 M13 3 L3 13' stroke='white' stroke-width" +
+    "='3'></path></svg>";
   attachRetroPressAnim(shop_exit.div);
 
   shop_exit.add_event_listener("click", function () {
@@ -1438,11 +1377,12 @@ export function startMageGame(
   });
 
   const shop_container = new Element({
-    width: "224px",
-    height: "284px",
-    background: "rgba(255,255,255,0.84)",
-    borderRadius: "18px",
-    border: "2px solid #000",
+    width: "252px",
+    height: "306px",
+    background: "rgba(255,255,255,0.92)",
+    borderRadius: "14px",
+    border: "3px solid #000",
+    boxShadow: "0 6px 0 rgba(0,0,0,0.45)",
     boxSizing: "border-box",
     overflow: "hidden",
     position: "absolute",
@@ -1453,375 +1393,464 @@ export function startMageGame(
     fontFamily: "monospace",
   });
 
-  /* Row 1: Shot Type & Quantity Selector (SINGLE 0c, DOUBLE 5c, NOVA 5c, PLASMA 10c, TSAR 15c) */
-  let shopSelectedShotMode = getActiveWeaponMode();
-  let shopShotQty = 1;
-
-  const shop_mana_container = new Element({
-    height: "52px",
-    width: "176px",
+  // Top Header + Bulk Multiplier Selector (x1, x5, x10)
+  const shop_header = new Element({
     position: "absolute",
-    left: "12px",
-    top: "12px",
-  });
-
-  const mana_selector = ScrollSelector(
-    50,
-    50,
-    [1, 2, 3, 5, 10, 20],
-    function (v) {
-      mana_selector.remove();
-      shop_mana_container.appendChild(shop_mana_potion);
-      shopShotQty = v;
-      refreshShopUI();
-    }
-  );
-
-  const shop_mana_potion = new Element({
-    width: "50px",
-    height: "50px",
-    left: "0",
-    position: "absolute",
-    top: "0",
-    backgroundImage: "url(" + link + ")",
-    backgroundSize: "800px 800px",
-    backgroundPosition: "0 -500px",
+    left: "8px",
+    top: "6px",
+    width: "206px",
+    height: "24px",
     display: "flex",
     alignItems: "center",
-    justifyContent: "center",
-    paddingTop: "20px",
+    justifyContent: "space-between",
     boxSizing: "border-box",
-    overflow: "hidden",
+  });
+
+  const shop_title = new Element({
     color: "#000",
     fontFamily: "monospace",
-    fontSize: "11px",
-    textAlign: "center",
-    fontWeight: "bolder",
-    cursor: "pointer",
+    fontSize: "10px",
+    fontWeight: "900",
+    letterSpacing: "0.5px",
   });
-  shop_mana_potion.text = 1;
-  attachRetroPressAnim(shop_mana_potion.div);
-  shop_mana_potion.add_event_listener("click", function () {
-    sound.playClick();
-    shop_mana_potion.remove();
-    shop_mana_container.appendChild(mana_selector);
-  });
+  shop_title.text = "HUCK SHOP";
+  shop_header.appendChild(shop_title);
 
-  const shop_mana_coin = new Element({
-    width: "50px",
-    height: "50px",
-    left: "54px",
-    position: "absolute",
-    top: "0",
-    backgroundImage: "url(" + link + ")",
-    backgroundSize: "800px 800px",
-    backgroundPosition: "0 -400px",
+  const bulk_bar = new Element({
     display: "flex",
     alignItems: "center",
-    justifyContent: "center",
-    paddingTop: "5px",
-    boxSizing: "border-box",
-    overflow: "hidden",
-    color: "#000",
-    fontFamily: "monospace",
-    textAlign: "center",
-    fontWeight: "bolder",
-    cursor: "pointer",
+    gap: "3px",
   });
-  attachRetroPressAnim(shop_mana_coin.div);
 
-  // Retro Shot Mode cycle button right next to the PWR potion & coin
-  const shop_shot_mode_btn = new Element({
-    width: "66px",
-    height: "48px",
-    left: "108px",
-    top: "1px",
-    position: "absolute",
-    background: "rgba(0,0,0,0.86)",
-    color: "#fff",
-    borderRadius: "6px",
-    border: "2px solid #000",
-    boxSizing: "border-box",
-    overflow: "hidden",
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "center",
-    justifyContent: "center",
+  const bulk_label = new Element({
+    color: "#111",
     fontFamily: "monospace",
     fontSize: "8px",
-    lineHeight: "10px",
     fontWeight: "bold",
-    textAlign: "center",
-    cursor: "pointer",
+    marginRight: "2px",
   });
-  attachRetroPressAnim(shop_shot_mode_btn.div);
-  shop_shot_mode_btn.add_event_listener("click", function () {
-    sound.playClick();
-    shopSelectedShotMode = (shopSelectedShotMode + 1) % 5;
-    saveState.weaponMode = shopSelectedShotMode;
-    update_stats();
-    if (updateShootButtonVisual) updateShootButtonVisual();
-    refreshShopUI();
-  });
+  bulk_label.text = "BULK:";
+  bulk_bar.appendChild(bulk_label);
 
-  shop_mana_coin.add_event_listener("click", function () {
-    sound.playClick();
-    saveState.weaponMode = shopSelectedShotMode;
-    if (updateShootButtonVisual) updateShootButtonVisual();
-
-    if (shopSelectedShotMode === 0) {
-      // Normal SINGLE shot: refill PWR bar (1 coin per PWR) or equip SINGLE for free
-      const cost = shopShotQty * prices.mp;
-      if (mana < max_mana && coin_counter >= cost) {
-        coin_counter -= cost;
-        mana = Math.min(max_mana, mana + shopShotQty);
-        sound.playBuy();
-        update_stats();
-        updateCoinDisplay();
-        refreshShopUI();
-        toast.makeToast("SINGLE SHOT EQUIPPED + PWR REFILLED!", 1500);
-      } else {
-        update_stats();
-        refreshShopUI();
-        toast.makeToast("SINGLE SHOT EQUIPPED (FREE)!", 1400);
-      }
-      return;
-    }
-
-    // Paid shots: DOUBLE (5c), NOVA (5c), PLASMA (10c), TSAR (15c)
-    if (isAllShotsFreeForSkin(currentSkin)) {
-      sound.playBuy();
-      update_stats();
+  const bulkValues = [1, 5, 10];
+  const bulkBtns: Element[] = [];
+  bulkValues.forEach((bVal) => {
+    const bBtn = new Element({
+      width: "26px",
+      height: "20px",
+      background: bVal === shopBulkQty ? "#ff0" : "#111",
+      color: bVal === shopBulkQty ? "#000" : "#fff",
+      border: "2px solid #000",
+      borderRadius: "4px",
+      fontFamily: "monospace",
+      fontSize: "8.5px",
+      fontWeight: "900",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      cursor: "pointer",
+      boxSizing: "border-box",
+    });
+    bBtn.text = "x" + bVal;
+    attachRetroPressAnim(bBtn.div);
+    bBtn.add_event_listener("click", function () {
+      sound.playClick();
+      shopBulkQty = bVal;
       refreshShopUI();
-      toast.makeToast(
-        WEAPON_NAMES[shopSelectedShotMode] +
-          " SHOT EQUIPPED (100% FREE FOR " +
-          currentSkin.name +
-          ")!",
-        1800
-      );
-      return;
-    }
+    });
+    bulkBtns.push(bBtn);
+    bulk_bar.appendChild(bBtn);
+  });
+  shop_header.appendChild(bulk_bar);
 
-    const unitCost = getShotCost(shopSelectedShotMode);
-    const totalCost = shopShotQty * unitCost;
-    if (coin_counter >= totalCost) {
-      coin_counter -= totalCost;
-      const ammo = ensureShotAmmoMap();
-      ammo[shopSelectedShotMode] =
-        (ammo[shopSelectedShotMode] || 0) + shopShotQty;
+  // Helper to create small 16x16 Gold Coin price badge with centered black text
+  const makeMiniCoinHtml = (priceLabel: string | number) => {
+    const s = String(priceLabel);
+    const fs = s.length >= 4 ? "6.5px" : s.length === 3 ? "7.5px" : "8.5px";
+    return (
+      "<div style='display:inline-flex;align-items:center;justify-content:center;background:#ffd700;border:1.5px solid #000;border-radius:8px;padding:0 4px;height:14px;min-width:22px;color:#000;font-weight:900;font-size:" +
+      fs +
+      ";line-height:11px;box-sizing:border-box;box-shadow:inset -1px -1px 0 #b45309;'>" +
+      s +
+      "</div>"
+    );
+  };
+
+  /* SECTION 1 (Top Row, y=34): Bulk Heart HP (+HP anytime) & Bulk Kill PWR (+PWR anytime) */
+  const shop_vitals_row = new Element({
+    position: "absolute",
+    left: "8px",
+    top: "33px",
+    width: "236px",
+    height: "44px",
+    display: "flex",
+    justifyContent: "space-between",
+    gap: "6px",
+    boxSizing: "border-box",
+  });
+
+  // Left Card: Heart HP Bulk Buy (5 coins per +1 HP, works anytime even above max_health!)
+  const shop_hp_card = new Element({
+    width: "115px",
+    height: "44px",
+    background: "#1e1b2e",
+    border: "2px solid #000",
+    borderRadius: "8px",
+    boxShadow: "inset -1px -1px 0 #000, inset 1px 1px 0 #4c1d95",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    padding: "2px 5px",
+    boxSizing: "border-box",
+    cursor: "pointer",
+    position: "relative",
+    overflow: "hidden",
+  });
+  attachRetroPressAnim(shop_hp_card.div);
+
+  const shop_hp_icon = new Element({
+    width: "34px",
+    height: "36px",
+    backgroundImage: "url(" + link + ")",
+    backgroundSize: "560px 560px",
+    backgroundPosition: "0 -385px",
+    flexShrink: "0",
+  });
+  const shop_hp_info = new Element({
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "flex-end",
+    justifyContent: "center",
+    color: "#fff",
+    fontFamily: "monospace",
+    fontSize: "8px",
+    fontWeight: "bold",
+    lineHeight: "11px",
+    textAlign: "right",
+  });
+  shop_hp_card.appendChild(shop_hp_icon);
+  shop_hp_card.appendChild(shop_hp_info);
+
+  shop_hp_card.add_event_listener("click", function () {
+    sound.playClick();
+    const cost = shopBulkQty * prices.hp; // 5 coins per HP
+    if (coin_counter >= cost) {
+      coin_counter -= cost;
+      health += shopBulkQty; // Can buy anytime in bulk! Stacks above base max_health
       sound.playBuy();
       update_stats();
       updateCoinDisplay();
       refreshShopUI();
-      toast.makeToast(
-        "+" +
-          shopShotQty +
-          " " +
-          WEAPON_NAMES[shopSelectedShotMode] +
-          " SHOTS (" +
-          ammo[shopSelectedShotMode] +
-          " READY)!",
-        1600
-      );
+      toast.makeToast("+" + shopBulkQty + " HEART HP (" + health + " HP)!", 1400);
     } else {
-      toast.makeToast(
-        "Need " +
-          totalCost +
-          " coins for " +
-          shopShotQty +
-          "x " +
-          WEAPON_NAMES[shopSelectedShotMode] +
-          "!",
-        1600
-      );
+      toast.makeToast("Need " + cost + " coins for +" + shopBulkQty + " HP!", 1500);
     }
   });
 
-  shop_mana_container.appendChild(shop_mana_potion);
-  shop_mana_container.appendChild(shop_mana_coin);
-  shop_mana_container.appendChild(shop_shot_mode_btn);
-
-  /* Row 2: Heart Armor (5c) OR 1-Minute Power-Ups (30c each: FLY 1M, 2X COIN 1M, SHIELD 1M) */
-  type ShopRow2Item = "hp" | "fly" | "magnet" | "shield";
-  const ROW2_ITEMS: ShopRow2Item[] = ["hp", "fly", "magnet", "shield"];
-  let row2ModeIdx = 0;
-  let shopHpQty = 1;
-
-  const shop_health_container = new Element({
-    height: "52px",
-    width: "176px",
-    position: "absolute",
-    left: "12px",
-    top: "68px",
-  });
-
-  const health_selector = ScrollSelector(
-    50,
-    50,
-    [1, 2, 5, 10, 25, 50],
-    function (v) {
-      health_selector.remove();
-      shop_health_container.appendChild(shop_health_potion);
-      shopHpQty = v;
-      row2ModeIdx = 0; // Selecting HP quantity sets Row 2 to Heart Armor
-      refreshShopUI();
-    }
-  );
-
-  const shop_health_potion = new Element({
-    width: "50px",
-    height: "50px",
-    left: "0",
-    position: "absolute",
-    top: "0",
-    backgroundImage: "url(" + link + ")",
-    backgroundSize: "800px 800px",
-    backgroundPosition: "0 -550px",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    paddingTop: "20px",
-    boxSizing: "border-box",
-    overflow: "hidden",
-    color: "#000",
-    fontFamily: "monospace",
-    fontSize: "11px",
-    textAlign: "center",
-    fontWeight: "bolder",
-    cursor: "pointer",
-  });
-  shop_health_potion.text = 1;
-  attachRetroPressAnim(shop_health_potion.div);
-  shop_health_potion.add_event_listener("click", function () {
-    sound.playClick();
-    shop_health_potion.remove();
-    shop_health_container.appendChild(health_selector);
-  });
-
-  const shop_health_coin = new Element({
-    width: "50px",
-    height: "50px",
-    left: "54px",
-    position: "absolute",
-    top: "0",
-    backgroundImage: "url(" + link + ")",
-    backgroundSize: "800px 800px",
-    backgroundPosition: "0 -400px",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    paddingTop: "5px",
-    boxSizing: "border-box",
-    overflow: "hidden",
-    color: "#000",
-    fontFamily: "monospace",
-    textAlign: "center",
-    fontWeight: "bolder",
-    cursor: "pointer",
-  });
-  attachRetroPressAnim(shop_health_coin.div);
-
-  // Retro Mode toggle button on Row 2: cycles HEART (5c) -> FLY 1M (30c) -> 2X COIN 1M (30c) -> SHIELD 1M (30c)
-  const shop_power_mode_btn = new Element({
-    width: "66px",
-    height: "48px",
-    left: "108px",
-    top: "1px",
-    position: "absolute",
-    background: "rgba(0,0,0,0.86)",
-    color: "#fff",
-    borderRadius: "6px",
+  // Right Card: Kill PWR Bulk Buy (1 coin per +1 PWR, works anytime even above max_mana!)
+  const shop_pwr_card = new Element({
+    width: "115px",
+    height: "44px",
+    background: "#172554",
     border: "2px solid #000",
+    borderRadius: "8px",
+    boxShadow: "inset -1px -1px 0 #000, inset 1px 1px 0 #1d4ed8",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    padding: "2px 5px",
     boxSizing: "border-box",
+    cursor: "pointer",
+    position: "relative",
     overflow: "hidden",
+  });
+  attachRetroPressAnim(shop_pwr_card.div);
+
+  const shop_pwr_icon = new Element({
+    width: "34px",
+    height: "36px",
+    backgroundImage: "url(" + link + ")",
+    backgroundSize: "560px 560px",
+    backgroundPosition: "0 -350px",
+    flexShrink: "0",
+  });
+  const shop_pwr_info = new Element({
     display: "flex",
     flexDirection: "column",
-    alignItems: "center",
+    alignItems: "flex-end",
     justifyContent: "center",
+    color: "#fff",
     fontFamily: "monospace",
     fontSize: "8px",
-    lineHeight: "10px",
     fontWeight: "bold",
-    textAlign: "center",
-    cursor: "pointer",
+    lineHeight: "11px",
+    textAlign: "right",
   });
-  attachRetroPressAnim(shop_power_mode_btn.div);
-  shop_power_mode_btn.add_event_listener("click", function () {
+  shop_pwr_card.appendChild(shop_pwr_icon);
+  shop_pwr_card.appendChild(shop_pwr_info);
+
+  shop_pwr_card.add_event_listener("click", function () {
     sound.playClick();
-    row2ModeIdx = (row2ModeIdx + 1) % ROW2_ITEMS.length;
-    refreshShopUI();
+    const cost = shopBulkQty * prices.mp; // 1 coin per PWR
+    if (coin_counter >= cost) {
+      coin_counter -= cost;
+      mana += shopBulkQty; // Can buy anytime in bulk! Stacks above base max_mana
+      sound.playBuy();
+      update_stats();
+      updateCoinDisplay();
+      refreshShopUI();
+      toast.makeToast("+" + shopBulkQty + " KILL PWR (" + mana + " PWR)!", 1400);
+    } else {
+      toast.makeToast("Need " + cost + " coins for +" + shopBulkQty + " PWR!", 1500);
+    }
   });
 
-  shop_health_coin.add_event_listener("click", function () {
-    sound.playClick();
-    const item = ROW2_ITEMS[row2ModeIdx];
-    if (item === "hp") {
-      const cost = shopHpQty * prices.hp;
-      if (coin_counter >= cost && health < max_health) {
-        coin_counter -= cost;
-        health = Math.min(max_health, health + shopHpQty);
+  shop_vitals_row.appendChild(shop_hp_card);
+  shop_vitals_row.appendChild(shop_pwr_card);
+
+  /* SECTION 2 (y=80): ALL 5 SHOT BALLS VISIBLY DISPLAYED FOR DIRECT SELECTION & BULK AMMO */
+  const shop_shots_label = new Element({
+    position: "absolute",
+    left: "8px",
+    top: "80px",
+    width: "236px",
+    height: "11px",
+    color: "#000",
+    fontFamily: "monospace",
+    fontSize: "8px",
+    fontWeight: "900",
+    lineHeight: "11px",
+  });
+  shop_shots_label.text = "SHOT BALLS (TAP TO SELECT / BUY AMMO):";
+
+  const shop_shots_row = new Element({
+    position: "absolute",
+    left: "8px",
+    top: "92px",
+    width: "236px",
+    height: "54px",
+    display: "flex",
+    justifyContent: "space-between",
+    gap: "3px",
+    boxSizing: "border-box",
+  });
+
+  const shotBallColors = ["#00e5ff", "#ff9100", "#d500f9", "#00e676", "#ff1744"];
+  const shotShortNames = ["SINGLE", "DOUBLE", "NOVA", "PLASMA", "TSAR"];
+  const shotCards: Element[] = [];
+
+  for (let mIdx = 0; mIdx < 5; mIdx++) {
+    const sCard = new Element({
+      width: "44px",
+      height: "54px",
+      background: "#111",
+      border: "2px solid #000",
+      borderRadius: "7px",
+      display: "flex",
+      flexDirection: "column",
+      alignItems: "center",
+      justifyContent: "space-between",
+      padding: "3px 1px",
+      boxSizing: "border-box",
+      cursor: "pointer",
+      overflow: "hidden",
+    });
+    attachRetroPressAnim(sCard.div);
+
+    sCard.add_event_listener("click", function () {
+      sound.playClick();
+      saveState.weaponMode = mIdx;
+      if (updateShootButtonVisual) updateShootButtonVisual();
+
+      if (mIdx === 0) {
+        update_stats();
+        refreshShopUI();
+        toast.makeToast("SINGLE SHOT BALL SELECTED (FREE)!", 1300);
+        return;
+      }
+
+      if (isAllShotsFreeForSkin(currentSkin)) {
+        sound.playBuy();
+        update_stats();
+        refreshShopUI();
+        toast.makeToast(
+          WEAPON_NAMES[mIdx] + " BALL EQUIPPED (FREE FOR " + currentSkin.name + ")!",
+          1500
+        );
+        return;
+      }
+
+      const unitCost = getShotCost(mIdx);
+      const totalCost = shopBulkQty * unitCost;
+      const ammo = ensureShotAmmoMap();
+
+      if (coin_counter >= totalCost) {
+        coin_counter -= totalCost;
+        ammo[mIdx] = (ammo[mIdx] || 0) + shopBulkQty;
         sound.playBuy();
         update_stats();
         updateCoinDisplay();
         refreshShopUI();
+        toast.makeToast(
+          "+" +
+            shopBulkQty +
+            " " +
+            WEAPON_NAMES[mIdx] +
+            " BALLS (" +
+            ammo[mIdx] +
+            " READY)!",
+          1500
+        );
+      } else if ((ammo[mIdx] || 0) > 0) {
+        update_stats();
+        refreshShopUI();
+        toast.makeToast(
+          WEAPON_NAMES[mIdx] + " BALL SELECTED (" + ammo[mIdx] + " READY)!",
+          1400
+        );
       } else {
-        toast.makeToast("Need coins or Heart Armor already full!");
+        update_stats();
+        refreshShopUI();
+        toast.makeToast(
+          "Need " + totalCost + " coins for " + shopBulkQty + "x " + WEAPON_NAMES[mIdx] + "!",
+          1500
+        );
       }
-    } else {
-      // 30-Coin 1-Minute Power-Up purchase (FLY 1M, 2X COIN 1M, SHIELD 1M)
-      const powerCost = 30;
-      if (coin_counter >= powerCost) {
-        coin_counter -= powerCost;
-        activePowerUp = {
-          type: item,
-          expiresAt: Date.now() + POWERUP_DURATION_MS,
-        };
+    });
+
+    shotCards.push(sCard);
+    shop_shots_row.appendChild(sCard);
+  }
+
+  /* SECTION 3 (y=149): ALL 3 POWER BALLS VISIBLY DISPLAYED (MULTI-POWER + BULK MINUTES) */
+  const shop_powers_label = new Element({
+    position: "absolute",
+    left: "8px",
+    top: "149px",
+    width: "236px",
+    height: "11px",
+    color: "#000",
+    fontFamily: "monospace",
+    fontSize: "8px",
+    fontWeight: "900",
+    lineHeight: "11px",
+  });
+  shop_powers_label.text = "POWER BALLS (USE ALL AT ONCE | +BULK MIN):";
+
+  const shop_powers_row = new Element({
+    position: "absolute",
+    left: "8px",
+    top: "161px",
+    width: "236px",
+    height: "44px",
+    display: "flex",
+    justifyContent: "space-between",
+    gap: "5px",
+    boxSizing: "border-box",
+  });
+
+  const powerItemsMeta: {
+    type: PowerUpType;
+    title: string;
+    ballColor: string;
+    ringColor: string;
+    glyph: string;
+  }[] = [
+    {
+      type: "fly",
+      title: "FLY WINGS",
+      ballColor: "#ffffff",
+      ringColor: "#38bdf8",
+      glyph: "W",
+    },
+    {
+      type: "magnet",
+      title: "2X COINS",
+      ballColor: "#ffd700",
+      ringColor: "#f59e0b",
+      glyph: "2X",
+    },
+    {
+      type: "shield",
+      title: "SHIELD",
+      ballColor: "#00ffcc",
+      ringColor: "#10b981",
+      glyph: "S",
+    },
+  ];
+
+  const powerCards: Element[] = [];
+  powerItemsMeta.forEach((pMeta) => {
+    const pCard = new Element({
+      width: "75px",
+      height: "44px",
+      background: "#111",
+      border: "2px solid #000",
+      borderRadius: "8px",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      padding: "2px 4px",
+      boxSizing: "border-box",
+      cursor: "pointer",
+      overflow: "hidden",
+    });
+    attachRetroPressAnim(pCard.div);
+
+    pCard.add_event_listener("click", function () {
+      sound.playClick();
+      const totalCost = 30 * shopBulkQty; // 30 coins per minute, supports bulk 1m / 5m / 10m!
+      if (coin_counter >= totalCost) {
+        coin_counter -= totalCost;
+        addPowerUpMinutes(pMeta.type, shopBulkQty);
         sound.playPowerUp();
         updateCoinDisplay();
         refreshShopUI();
-        const pLabel =
-          item === "fly"
-            ? "FLYING WINGS (1 MINUTE)!"
-            : item === "magnet"
-              ? "2X COIN COLLECTOR (1 MINUTE)!"
-              : "ENEMY & LAVA SHIELD (1 MINUTE)!";
-        toast.makeToast("ACTIVATED: " + pLabel, 2000);
+        const remText = formatPowerTimerShort(pMeta.type);
+        toast.makeToast(
+          "+" + shopBulkQty + " MIN " + pMeta.title + " (" + remText + " ACTIVE)!",
+          1800
+        );
       } else {
-        toast.makeToast("Need 30 coins to buy 1-Minute Power!", 1600);
+        toast.makeToast(
+          "Need " + totalCost + " coins for +" + shopBulkQty + "m " + pMeta.title + "!",
+          1500
+        );
       }
-    }
+    });
+
+    powerCards.push(pCard);
+    shop_powers_row.appendChild(pCard);
   });
 
-  shop_health_container.appendChild(shop_health_potion);
-  shop_health_container.appendChild(shop_health_coin);
-  shop_health_container.appendChild(shop_power_mode_btn);
-
-  /* Row 3 in Shop: Evolving Muscular Hero Body Selector with Retro < and > Buttons */
+  /* SECTION 4 (y=209): HERO BODY SKINS (< PREVIEW > + COIN BUY/USE) */
   let selectedSkinIdx = Math.max(
     0,
     skins.findIndex((s) => s.cid === saveState.activeSkinCid)
   );
 
   const shop_skin_container = new Element({
-    height: "82px",
-    width: "200px",
+    height: "54px",
+    width: "236px",
     position: "absolute",
-    left: "12px",
-    top: "126px",
+    left: "8px",
+    top: "209px",
+    background: "rgba(0,0,0,0.12)",
+    borderRadius: "8px",
+    border: "1.5px solid #000",
+    boxSizing: "border-box",
     overflow: "hidden",
   });
 
-  // < Previous skin button (Retro 8-bit bevel & press animation)
   const shop_skin_prev = new Element({
-    width: "24px",
-    height: "48px",
-    left: "0",
-    top: "0",
+    width: "22px",
+    height: "44px",
+    left: "3px",
+    top: "3px",
     position: "absolute",
     background: "#111",
     color: "#ff0",
-    borderRadius: "6px",
+    borderRadius: "5px",
     border: "2px solid #000",
     boxShadow: "inset -1px -1px 0 #000, inset 1px 1px 0 #555",
     boxSizing: "border-box",
@@ -1829,7 +1858,7 @@ export function startMageGame(
     alignItems: "center",
     justifyContent: "center",
     fontFamily: "monospace",
-    fontSize: "14px",
+    fontSize: "13px",
     fontWeight: "bold",
     cursor: "pointer",
   });
@@ -1841,17 +1870,16 @@ export function startMageGame(
     refreshShopUI();
   });
 
-  // Strictly clipped 48x48 preview box so the character body never crosses outside the box
   const skinPreviewCanvas = document.createElement("canvas");
-  skinPreviewCanvas.width = 48;
-  skinPreviewCanvas.height = 48;
-  skinPreviewCanvas.style.width = "48px";
-  skinPreviewCanvas.style.height = "48px";
+  skinPreviewCanvas.width = 44;
+  skinPreviewCanvas.height = 44;
+  skinPreviewCanvas.style.width = "44px";
+  skinPreviewCanvas.style.height = "44px";
   skinPreviewCanvas.style.position = "absolute";
-  skinPreviewCanvas.style.left = "28px";
-  skinPreviewCanvas.style.top = "0";
-  skinPreviewCanvas.style.background = "rgba(0,0,0,0.65)";
-  skinPreviewCanvas.style.borderRadius = "8px";
+  skinPreviewCanvas.style.left = "27px";
+  skinPreviewCanvas.style.top = "3px";
+  skinPreviewCanvas.style.background = "rgba(0,0,0,0.75)";
+  skinPreviewCanvas.style.borderRadius = "6px";
   skinPreviewCanvas.style.border = "2px solid #000";
   skinPreviewCanvas.style.boxSizing = "border-box";
   skinPreviewCanvas.style.overflow = "hidden";
@@ -1865,16 +1893,15 @@ export function startMageGame(
     refreshShopUI();
   });
 
-  // > Next skin button (Retro 8-bit bevel & press animation)
   const shop_skin_next = new Element({
-    width: "24px",
-    height: "48px",
-    left: "80px",
-    top: "0",
+    width: "22px",
+    height: "44px",
+    left: "73px",
+    top: "3px",
     position: "absolute",
     background: "#111",
     color: "#ff0",
-    borderRadius: "6px",
+    borderRadius: "5px",
     border: "2px solid #000",
     boxShadow: "inset -1px -1px 0 #000, inset 1px 1px 0 #555",
     boxSizing: "border-box",
@@ -1882,7 +1909,7 @@ export function startMageGame(
     alignItems: "center",
     justifyContent: "center",
     fontFamily: "monospace",
-    fontSize: "14px",
+    fontSize: "13px",
     fontWeight: "bold",
     cursor: "pointer",
   });
@@ -1894,20 +1921,35 @@ export function startMageGame(
     refreshShopUI();
   });
 
-  // Coin button for skin price / equip — text strictly black (#000) and centered inside coin
+  const shop_skin_label = new Element({
+    width: "90px",
+    height: "44px",
+    left: "97px",
+    top: "4px",
+    position: "absolute",
+    color: "#000",
+    fontFamily: "monospace",
+    fontSize: "8px",
+    fontWeight: "bold",
+    lineHeight: "11px",
+    textAlign: "left",
+    boxSizing: "border-box",
+    overflow: "hidden",
+  });
+
   const shop_skin_action = new Element({
-    width: "50px",
-    height: "50px",
-    left: "120px",
-    top: "-1px",
+    width: "44px",
+    height: "44px",
+    right: "3px",
+    top: "3px",
     position: "absolute",
     backgroundImage: "url(" + link + ")",
-    backgroundSize: "800px 800px",
-    backgroundPosition: "0 -400px",
+    backgroundSize: "704px 704px",
+    backgroundPosition: "0 -352px",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    paddingTop: "5px",
+    paddingTop: "4px",
     boxSizing: "border-box",
     overflow: "hidden",
     color: "#000",
@@ -1917,24 +1959,6 @@ export function startMageGame(
     cursor: "pointer",
   });
   attachRetroPressAnim(shop_skin_action.div);
-
-  const shop_skin_label = new Element({
-    width: "200px",
-    height: "28px",
-    left: "0",
-    top: "51px",
-    position: "absolute",
-    color: "#000",
-    fontFamily: "monospace",
-    fontSize: "8.5px",
-    fontWeight: "bold",
-    lineHeight: "12px",
-    textAlign: "center",
-    boxSizing: "border-box",
-    overflow: "hidden",
-    whiteSpace: "nowrap",
-    textOverflow: "ellipsis",
-  });
 
   shop_skin_action.add_event_listener("click", function () {
     sound.playClick();
@@ -1979,22 +2003,21 @@ export function startMageGame(
   shop_skin_container.appendChild(shop_skin_prev);
   shop_skin_container.div.appendChild(skinPreviewCanvas);
   shop_skin_container.appendChild(shop_skin_next);
-  shop_skin_container.appendChild(shop_skin_action);
   shop_skin_container.appendChild(shop_skin_label);
+  shop_skin_container.appendChild(shop_skin_action);
 
-  /* Row 4 in Shop: 5000-Coin Real-Time Endless Infinite Map Unlock & Launch */
+  /* SECTION 5 (y=267): 5000-Coin Endless Infinite Map Unlock & Launch */
   const shop_infinite_btn = new Element({
-    width: "200px",
-    height: "44px",
-    left: "12px",
-    top: "212px",
+    width: "236px",
+    height: "31px",
+    left: "8px",
+    top: "267px",
     position: "absolute",
-    background: "rgba(0,0,0,0.88)",
+    background: "rgba(0,0,0,0.9)",
     color: "#ff0",
-    borderRadius: "10px",
+    borderRadius: "8px",
     border: "2px solid #000",
     display: "flex",
-    flexDirection: "column",
     alignItems: "center",
     justifyContent: "center",
     boxSizing: "border-box",
@@ -2004,7 +2027,6 @@ export function startMageGame(
     fontFamily: "monospace",
     fontSize: "8.5px",
     fontWeight: "bold",
-    lineHeight: "12px",
     cursor: "pointer",
   });
   attachRetroPressAnim(shop_infinite_btn.div);
@@ -2205,12 +2227,12 @@ export function startMageGame(
   const renderSkinPreviewCanvas = (sk: SkinDefinition) => {
     const pctx = skinPreviewCanvas.getContext("2d");
     if (!pctx) return;
-    pctx.clearRect(0, 0, 48, 48);
+    pctx.clearRect(0, 0, 44, 44);
 
-    // Clip strictly to the inner 44x44 area so the character never crosses the preview box
+    // Clip strictly to the inner 40x40 area so the character never crosses the preview box
     pctx.save();
     pctx.beginPath();
-    pctx.rect(2, 2, 44, 44);
+    pctx.rect(2, 2, 40, 40);
     pctx.clip();
 
     if (previewSheetImg.complete && previewSheetImg.naturalWidth > 0) {
@@ -2222,83 +2244,157 @@ export function startMageGame(
         sy,
         62,
         62,
-        24,
-        42,
         22,
-        22,
+        39,
+        20,
+        20,
         sk,
         false,
-        34
+        32
       );
     }
     pctx.restore();
   };
 
   const refreshShopUI = () => {
-    // Row 1: Shot Mode & Cost
-    shopSelectedShotMode = getActiveWeaponMode();
-    const shotName = WEAPON_NAMES[shopSelectedShotMode] || "SINGLE";
-    const unitShotCost = getShotCost(shopSelectedShotMode, currentSkin);
+    // Update Bulk Multiplier Buttons (x1, x5, x10)
+    bulkValues.forEach((bVal, idx) => {
+      const btn = bulkBtns[idx];
+      if (!btn) return;
+      const isAct = bVal === shopBulkQty;
+      btn.div.style.background = isAct ? "#ff0" : "#111";
+      btn.div.style.color = isAct ? "#000" : "#fff";
+    });
+
+    // Section 1: Bulk Heart HP & Bulk Kill PWR cards (buy anytime!)
+    const hpCost = shopBulkQty * prices.hp;
+    shop_hp_info.text =
+      "<div style='color:#ff6b81;font-size:8.5px;font-weight:900;'>HEART +" +
+      shopBulkQty +
+      " HP</div>" +
+      "<div style='color:#ccc;font-size:7px;'>NOW: " +
+      health +
+      " HP</div>" +
+      "<div style='margin-top:1px;'>" +
+      makeMiniCoinHtml(hpCost + "C") +
+      "</div>";
+
+    const pwrCost = shopBulkQty * prices.mp;
+    shop_pwr_info.text =
+      "<div style='color:#38bdf8;font-size:8.5px;font-weight:900;'>PWR +" +
+      shopBulkQty +
+      "</div>" +
+      "<div style='color:#ccc;font-size:7px;'>NOW: " +
+      mana +
+      " PWR</div>" +
+      "<div style='margin-top:1px;'>" +
+      makeMiniCoinHtml(pwrCost + "C") +
+      "</div>";
+
+    // Section 2: All 5 Shot Ball Cards visible at once
+    const activeShotMode = getActiveWeaponMode();
     const ammo = ensureShotAmmoMap();
+    const freeAllShots = isAllShotsFreeForSkin(currentSkin);
+    const skinPrimary = getSkinShotPalette(currentSkin, activeShotMode).skinPrimary;
 
-    shop_mana_potion.text = shopShotQty;
-    if (shopSelectedShotMode === 0) {
-      const pwrCost = shopShotQty * prices.mp;
-      shop_mana_coin.text = formatCoinInnerHtml(pwrCost, false);
-      shop_shot_mode_btn.text =
-        "<span style='color:#0ff'>" +
-        shotName +
-        "</span><span>FREE SHOT</span><span style='color:#ff0;font-size:7px;'>TAP NEXT &gt;</span>";
-    } else if (isAllShotsFreeForSkin(currentSkin)) {
-      shop_mana_coin.text = formatCoinInnerHtml("FREE", false);
-      shop_shot_mode_btn.text =
-        "<span style='color:#0f0'>" +
-        shotName +
-        "</span><span>0 COINS</span><span style='color:#ff0;font-size:7px;'>TAP NEXT &gt;</span>";
-    } else {
-      const totalShotCost = shopShotQty * unitShotCost;
-      shop_mana_coin.text = formatCoinInnerHtml(totalShotCost, false);
-      shop_shot_mode_btn.text =
-        "<span style='color:#ff0'>" +
-        shotName +
-        "</span><span>" +
-        unitShotCost +
-        "C (" +
-        (ammo[shopSelectedShotMode] || 0) +
-        "x)</span><span style='color:#0ff;font-size:7px;'>TAP NEXT &gt;</span>";
+    for (let mIdx = 0; mIdx < 5; mIdx++) {
+      const sCard = shotCards[mIdx];
+      if (!sCard) continue;
+      const isSelected = activeShotMode === mIdx;
+      const bColor = shotBallColors[mIdx];
+      sCard.div.style.border = isSelected
+        ? "2px solid #ff0"
+        : "2px solid #000";
+      sCard.div.style.background = isSelected ? "#1e293b" : "#111";
+      sCard.div.style.boxShadow = isSelected
+        ? "0 0 0 1px #000, inset 0 0 6px " + bColor
+        : "none";
+
+      let priceBadge = "FREE";
+      let countSub = "INF";
+      if (mIdx > 0) {
+        if (freeAllShots) {
+          priceBadge = "FREE";
+          countSub = "INF";
+        } else {
+          const uCost = getShotCost(mIdx);
+          priceBadge = shopBulkQty * uCost + "C";
+          countSub = (ammo[mIdx] || 0) + "x";
+        }
+      }
+
+      // Visual pixel-art shot ball icon + shot name + ammo count + gold coin price
+      const ballHtml =
+        "<div style='display:flex;align-items:center;justify-content:center;gap:2px;height:16px;'>" +
+        "<div style='width:13px;height:13px;border-radius:50%;background:" +
+        bColor +
+        ";border:1.5px solid " +
+        skinPrimary +
+        ";box-shadow:inset -2px -2px 0 rgba(0,0,0,0.45), 0 0 4px " +
+        bColor +
+        ";display:flex;align-items:center;justify-content:center;'>" +
+        "<div style='width:4px;height:4px;background:#fff;border-radius:50%;'></div>" +
+        "</div>" +
+        "<span style='color:#fff;font-size:6.5px;font-weight:bold;'>" +
+        countSub +
+        "</span>" +
+        "</div>";
+
+      sCard.text =
+        "<div style='color:" +
+        (isSelected ? "#ff0" : bColor) +
+        ";font-size:7px;font-weight:900;line-height:8px;white-space:nowrap;'>" +
+        shotShortNames[mIdx] +
+        "</div>" +
+        ballHtml +
+        makeMiniCoinHtml(priceBadge);
     }
 
-    // Row 2: Heart Armor (5c) or 1-Minute Power-Ups (30c each)
-    const row2Item = ROW2_ITEMS[row2ModeIdx];
-    if (row2Item === "hp") {
-      shop_health_potion.text = shopHpQty;
-      shop_health_coin.text = formatCoinInnerHtml(shopHpQty * prices.hp, false);
-      shop_power_mode_btn.text =
-        "<span style='color:#ff5555'>HEART HP</span><span>5C / +1 HP</span><span style='color:#ff0;font-size:7px;'>POWERS &gt;</span>";
-    } else {
-      shop_health_potion.text = "1M";
-      shop_health_coin.text = formatCoinInnerHtml(30, false);
-      const pTitle =
-        row2Item === "fly"
-          ? "FLY 1 MIN"
-          : row2Item === "magnet"
-            ? "2X COIN 1M"
-            : "SHIELD 1M";
-      const pColor =
-        row2Item === "fly"
-          ? "#ffffff"
-          : row2Item === "magnet"
-            ? "#ffd700"
-            : "#00ffcc";
-      shop_power_mode_btn.text =
-        "<span style='color:" +
-        pColor +
-        "'>" +
-        pTitle +
-        "</span><span>30 COINS</span><span style='color:#0ff;font-size:7px;'>TAP NEXT &gt;</span>";
-    }
+    // Section 3: All 3 Power Ball Cards visible at once (can activate multiple simultaneously + bulk minutes!)
+    powerItemsMeta.forEach((pMeta, idx) => {
+      const pCard = powerCards[idx];
+      if (!pCard) return;
+      const isAct = isPowerUpActive(pMeta.type);
+      const timerTxt = formatPowerTimerShort(pMeta.type);
+      const costTotal = 30 * shopBulkQty;
 
-    // Row 3: Hero Skins
+      pCard.div.style.border = isAct
+        ? "2px solid #00ff66"
+        : "2px solid #000";
+      pCard.div.style.background = isAct ? "#064e3b" : "#111";
+
+      const orbHtml =
+        "<div style='width:22px;height:22px;border-radius:50%;background:" +
+        pMeta.ballColor +
+        ";border:2px solid " +
+        pMeta.ringColor +
+        ";box-shadow:inset -2px -2px 0 rgba(0,0,0,0.35), 0 0 5px " +
+        pMeta.ballColor +
+        ";display:flex;align-items:center;justify-content:center;color:#000;font-weight:900;font-size:8px;flex-shrink:0;'>" +
+        pMeta.glyph +
+        "</div>";
+
+      const rightInfoHtml =
+        "<div style='display:flex;flex-direction:column;align-items:flex-end;justify-content:center;line-height:10px;'>" +
+        "<div style='color:" +
+        pMeta.ballColor +
+        ";font-size:7px;font-weight:900;white-space:nowrap;'>" +
+        pMeta.title +
+        "</div>" +
+        "<div style='color:" +
+        (isAct ? "#00ff66" : "#aaa") +
+        ";font-size:6.5px;font-weight:bold;'>" +
+        (isAct ? "ON " + timerTxt : "+" + shopBulkQty + " MIN") +
+        "</div>" +
+        "<div style='margin-top:1px;'>" +
+        makeMiniCoinHtml(costTotal + "C") +
+        "</div>" +
+        "</div>";
+
+      pCard.text = orbHtml + rightInfoHtml;
+    });
+
+    // Section 4: Hero Skins
     const sk = skins[selectedSkinIdx];
     const isUnlocked = saveState.unlockedSkins.includes(sk.cid);
     const isEquipped = saveState.activeSkinCid === sk.cid;
@@ -2313,41 +2409,44 @@ export function startMageGame(
       shop_skin_action.text = formatCoinInnerHtml(sk.cost, false);
     }
 
-    const hitKillText =
-      isAllShotsFreeForSkin(sk)
-        ? "ALL SHOTS FREE"
-        : sk.tier === 0
-          ? "2 Hits/Kill"
-          : "1-Hit Kill";
+    const hitKillText = isAllShotsFreeForSkin(sk)
+      ? "FREE SHOTS"
+      : sk.tier === 0
+        ? "2-Hit Kill"
+        : "1-Hit Kill";
     shop_skin_label.text =
-      "<div style='overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'>" +
+      "<div style='font-size:8.5px;font-weight:900;color:#000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>" +
       sk.name +
-      "</div><div style='overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'>♥ " +
+      "</div>" +
+      "<div style='font-size:7.5px;color:#b91c1c;font-weight:900;white-space:nowrap;'>♥ " +
       sk.maxHp +
-      " HP | ⚔ " +
+      " HP | ⚡ " +
+      sk.maxMp +
+      "</div>" +
+      "<div style='font-size:7px;color:#111;font-weight:bold;white-space:nowrap;'>⚔ " +
       hitKillText +
       "</div>";
 
-    // Row 4: Infinite Map
+    // Section 5: Infinite Map
     if (!saveState.infiniteUnlocked) {
       shop_infinite_btn.text =
-        "<div>UNLOCK INFINITE MAP</div><div>Cost: " +
-        prices.infiniteMap +
-        " Coins</div>";
+        "UNLOCK INFINITE MAP (" + prices.infiniteMap + " COINS)";
       shop_infinite_btn.div.style.color = "#ff0";
     } else if (saveState.infiniteModeActive) {
-      shop_infinite_btn.text =
-        "<div>INFINITE MAP ACTIVE</div><div>Tap for Campaign Mode</div>";
+      shop_infinite_btn.text = "INFINITE MAP ACTIVE (TAP FOR CAMPAIGN)";
       shop_infinite_btn.div.style.color = "#0f0";
     } else {
-      shop_infinite_btn.text =
-        "<div>PLAY INFINITE MAP</div><div>Endless 4-Way World</div>";
+      shop_infinite_btn.text = "PLAY INFINITE MAP (ENDLESS 4-WAY WORLD)";
       shop_infinite_btn.div.style.color = "#0ff";
     }
   };
 
-  shop_container.appendChild(shop_mana_container);
-  shop_container.appendChild(shop_health_container);
+  shop_container.appendChild(shop_header);
+  shop_container.appendChild(shop_vitals_row);
+  shop_container.appendChild(shop_shots_label);
+  shop_container.appendChild(shop_shots_row);
+  shop_container.appendChild(shop_powers_label);
+  shop_container.appendChild(shop_powers_row);
   shop_container.appendChild(shop_skin_container);
   shop_container.appendChild(shop_infinite_btn);
   shop_container.appendChild(shop_exit);
@@ -2511,22 +2610,26 @@ export function startMageGame(
         effMirror
       );
 
-      // Orbiting 4-pixel retro sparkles when a 1-Minute Power-Up is active (no boxes!)
-      if (activePowerUp && Date.now() < activePowerUp.expiresAt) {
-        const t = Date.now() / 140;
-        const pColor =
-          activePowerUp.type === "fly"
-            ? "#ffffff"
-            : activePowerUp.type === "shield"
-              ? "#00ffcc"
-              : activePowerUp.type === "rapid"
-                ? "#ff9900"
-                : "#ffff00";
-        ctx.fillStyle = pColor;
-        for (let k = 0; k < 4; k++) {
-          const ang = t + (k * Math.PI) / 2;
+      // Orbiting 4-pixel retro sparkles for all active powers simultaneously (no boxes!)
+      const activePwrList: { type: PowerUpType; color: string }[] = [];
+      if (isPowerUpActive("fly"))
+        activePwrList.push({ type: "fly", color: "#ffffff" });
+      if (isPowerUpActive("magnet"))
+        activePwrList.push({ type: "magnet", color: "#ffd700" });
+      if (isPowerUpActive("shield"))
+        activePwrList.push({ type: "shield", color: "#00ffcc" });
+      if (isPowerUpActive("rapid"))
+        activePwrList.push({ type: "rapid", color: "#ff9900" });
+
+      if (activePwrList.length > 0) {
+        const t = Date.now() / 135;
+        const totalOrbs = Math.max(4, activePwrList.length * 2);
+        for (let k = 0; k < totalOrbs; k++) {
+          const pEntry = activePwrList[k % activePwrList.length];
+          const ang = t + (k * Math.PI * 2) / totalOrbs;
           const px = Math.round(x + Math.cos(ang) * 14);
           const py = Math.round(y + Math.sin(ang) * 14);
+          ctx.fillStyle = pEntry.color;
           ctx.fillRect(px - 1, py - 1, 3, 3);
         }
       }
@@ -2634,6 +2737,16 @@ export function startMageGame(
       x = Math.sqrt((map.tile_size * (map.tile_size * x + this.size / 2)) / 32);
       this.vel.y = -y;
       this.vel.x += sx && sx > 0 ? x : sx && sx < 0 ? -x : 0;
+    };
+
+    this.fireWeapon = function (targetWorldPos?: { x: number; y: number }) {
+      const rapidActive = isPowerUpActive("rapid");
+      const baseCooldown = Math.max(110, 260 - currentSkin.tier * 20);
+      const shootCooldown = rapidActive
+        ? Math.max(70, Math.round(baseCooldown * 0.5))
+        : baseCooldown;
+      this.shoot(shootCooldown, targetWorldPos);
+      this.set_cycle(data.mage.shoot);
     };
 
     this.shoot = function (
@@ -2928,7 +3041,7 @@ export function startMageGame(
 
   function FlyingBoss(this: any, tileX: number, tileY: number) {
     this.id = get_id();
-    this.size = 36;
+    this.size = 42;
     this.maxHp = 2; // Defeated by 2 shots of TSAR!
     this.hp = this.maxHp;
     this.anchorX = (tileX + 0.5) * map.tile_size;
@@ -2954,13 +3067,14 @@ export function startMageGame(
         mage.pos.y - this.pos.y
       );
       const now = Date.now();
-      if (dist <= 340 && now - this.lastDragonBreathAt >= 2100) {
+      if (dist <= 350 && now - this.lastDragonBreathAt >= 2100) {
         this.lastDragonBreathAt = now;
-        this.mouthOpenUntil = now + 450;
-        const mouthX = this.pos.x + (this.mirror ? -16 : 16);
-        const mouthY = this.pos.y + 2;
+        this.mouthOpenUntil = now + 520;
+        const dir = this.mirror ? -1 : 1;
+        const mouthX = this.pos.x + dir * 24;
+        const mouthY = this.pos.y - 3;
         const angle = Math.atan2(mage.pos.y - mouthY, mage.pos.x - mouthX);
-        const speed = 3.8;
+        const speed = 3.9;
         sound.playBossShoot();
         enemy_bullets.push(
           new (EnemyBullet as any)(
@@ -2977,63 +3091,153 @@ export function startMageGame(
       const cx = Math.round(dx);
       const cy = Math.round(dy);
       const dir = this.mirror ? -1 : 1;
-      const wingFlap = Math.round(Math.sin(Date.now() / 90) * 6);
-      const mouthOpen = Date.now() < this.mouthOpenUntil;
+      const now = Date.now();
+      const wingCycle = Math.sin(now / 95);
+      const wingY = Math.round(wingCycle * 8);
+      const tailWave = Math.round(Math.sin(now / 120) * 4);
+      const mouthOpen = now < this.mouthOpenUntil;
 
       ctx.save();
 
-      // 8-bit Pixel Dragon Wings
-      ctx.fillStyle = "#4a0033";
-      ctx.fillRect(cx - 20, cy - 12 + wingFlap, 14, 7);
-      ctx.fillRect(cx + 6, cy - 12 + wingFlap, 14, 7);
-      ctx.fillStyle = "#b30059";
-      ctx.fillRect(cx - 18, cy - 10 + wingFlap, 10, 4);
-      ctx.fillRect(cx + 8, cy - 10 + wingFlap, 10, 4);
+      // Helper to draw directional pixel block relative to (cx, cy) so dragon flips cleanly left/right
+      const pxRect = (
+        relX: number,
+        relY: number,
+        w: number,
+        h: number,
+        color: string
+      ) => {
+        ctx.fillStyle = color;
+        if (dir === 1) {
+          ctx.fillRect(cx + relX, cy + relY, w, h);
+        } else {
+          ctx.fillRect(cx - relX - w, cy + relY, w, h);
+        }
+      };
 
-      // 8-bit Pixel Dragon Armored Torso & Tail
-      ctx.fillStyle = "#1a001a";
-      ctx.fillRect(cx - 11, cy - 9, 22, 18);
-      ctx.fillStyle = "#800040";
-      ctx.fillRect(cx - 9, cy - 7, 18, 14);
-      ctx.fillStyle = "#4a0033";
-      ctx.fillRect(cx - dir * 16, cy + 1, 7, 5);
-      ctx.fillRect(cx - dir * 21, cy - 2, 6, 4);
+      // 1. REAR BAT-WING (behind dragon body for 3D pixel depth)
+      pxRect(-8, -14 + Math.round(wingY * 0.7), 14, 10, "#450a0a");
+      pxRect(-6, -12 + Math.round(wingY * 0.7), 10, 7, "#7f1d1d");
 
-      // Dragon Head, Horns & Snout facing player
-      const hx = cx + dir * 10;
-      const hy = cy - 5;
-      ctx.fillStyle = "#1a001a";
-      ctx.fillRect(hx - 7, hy - 6, 14, 13);
-      ctx.fillStyle = "#cc0052";
-      ctx.fillRect(hx - 5, hy - 4, 10, 9);
+      // 2. MULTI-SEGMENT WHIPPING SPIKED DRAGON TAIL (extending behind body)
+      const t1Y = Math.round(tailWave * 0.4);
+      const t2Y = Math.round(tailWave * 0.8);
+      const t3Y = tailWave;
+      // Tail segment 1
+      pxRect(-17, 1 + t1Y, 7, 6, "#111111");
+      pxRect(-16, 2 + t1Y, 6, 4, "#b91c1c");
+      pxRect(-15, -1 + t1Y, 2, 2, "#ffd700"); // dorsal tail spine
+      // Tail segment 2
+      pxRect(-23, 2 + t2Y, 7, 5, "#111111");
+      pxRect(-22, 3 + t2Y, 5, 3, "#991b1b");
+      pxRect(-21, 0 + t2Y, 2, 2, "#ffd700"); // dorsal tail spine
+      // Tail segment 3 + Barbed Spade Tip
+      pxRect(-29, 1 + t3Y, 7, 4, "#111111");
+      pxRect(-28, 2 + t3Y, 5, 2, "#dc2626");
+      // Arrowhead dragon tail barb
+      pxRect(-33, -1 + t3Y, 5, 6, "#ffd700");
+      pxRect(-35, 1 + t3Y, 3, 2, "#ffffff");
 
-      // Dragon Horns
-      ctx.fillStyle = "#ffd700";
-      ctx.fillRect(hx - dir * 3, hy - 10, 3, 5);
-      ctx.fillRect(hx - dir * 6, hy - 12, 3, 4);
+      // 3. REPTILIAN ARMORED TORSO & GOLDEN RIBBED UNDERBELLY SCALES
+      pxRect(-12, -6, 22, 15, "#111111"); // black pixel outline
+      pxRect(-11, -5, 20, 13, "#b91c1c"); // crimson dragon scales
+      pxRect(-9, -3, 15, 8, "#dc2626"); // bright upper scales
+      // Golden segmented dragon belly plates
+      pxRect(-8, 4, 16, 4, "#f59e0b");
+      pxRect(-6, 5, 3, 3, "#fde047");
+      pxRect(-1, 5, 3, 3, "#fde047");
+      pxRect(4, 5, 3, 3, "#fde047");
 
-      // Glowing Dragon Eye
-      ctx.fillStyle = "#ffff00";
-      ctx.fillRect(hx + dir * 1, hy - 2, 3, 3);
+      // Dorsal spine ridge spikes along the dragon's back
+      pxRect(-9, -9, 3, 3, "#ffd700");
+      pxRect(-4, -10, 3, 4, "#ffd700");
+      pxRect(1, -9, 3, 3, "#ffd700");
 
-      // Dragon Mouth
+      // 4. HIND & FRONT CLAWED DRAGON LEGS / TALONS
+      // Hind leg + 3 sharp white talons
+      pxRect(-9, 8, 6, 5, "#7f1d1d");
+      pxRect(-10, 12, 2, 3, "#ffffff");
+      pxRect(-7, 12, 2, 3, "#ffffff");
+      pxRect(-4, 12, 2, 2, "#ffffff");
+      // Front leg + talons
+      pxRect(4, 8, 5, 5, "#991b1b");
+      pxRect(4, 12, 2, 3, "#ffffff");
+      pxRect(7, 12, 2, 3, "#ffffff");
+
+      // 5. LARGE FOREGROUND BAT-MEMBRANE DRAGON WING (flapping with wing-claw & finger struts)
+      const wy = -16 + wingY;
+      // Wing bone leading edge & thumb claw
+      pxRect(-10, wy, 20, 3, "#111111");
+      pxRect(-9, wy + 1, 18, 2, "#f59e0b");
+      pxRect(8, wy - 2, 3, 3, "#ffffff"); // wing tip talon
+      // Scalloped bat-wing membrane
+      pxRect(-12, wy + 3, 21, 10, "#111111");
+      pxRect(-11, wy + 3, 19, 8, "#dc2626");
+      pxRect(-9, wy + 5, 15, 5, "#991b1b");
+      // Wing finger bone struts
+      pxRect(-6, wy + 3, 2, 9, "#f59e0b");
+      pxRect(0, wy + 3, 2, 8, "#f59e0b");
+      pxRect(5, wy + 3, 2, 7, "#f59e0b");
+
+      // 6. SERPENTINE ARCHED DRAGON NECK
+      pxRect(7, -10, 8, 9, "#111111");
+      pxRect(8, -9, 6, 7, "#b91c1c");
+      pxRect(11, -7, 3, 5, "#f59e0b"); // throat scales
+
+      // 7. AUTHENTIC PIXEL DRAGON HEAD, SWEPT HORNS, SNOUT, FANGS & FLAME JAW
+      // Swept-back curved twin dragon horns
+      pxRect(5, -16, 7, 3, "#111111");
+      pxRect(6, -15, 6, 2, "#fbbf24");
+      pxRect(2, -19, 5, 3, "#fde047");
+      pxRect(0, -20, 2, 2, "#ffffff"); // horn tip
+
+      // Cranium & fierce brow ridge
+      pxRect(10, -14, 11, 8, "#111111");
+      pxRect(11, -13, 9, 6, "#dc2626");
+      pxRect(13, -14, 6, 2, "#f59e0b"); // armored brow
+
+      // Elongated Dragon Upper Snout & Nostril
+      pxRect(18, -12, 10, 6, "#111111");
+      pxRect(18, -11, 9, 4, "#ef4444");
+      pxRect(25, -13, 2, 2, "#ffd700"); // nasal horn spike
+      pxRect(24, -10, 2, 2, "#111111"); // dragon nostril
+
+      // Glowing Slitted Reptile Eye
+      pxRect(14, -11, 4, 3, "#fef08a");
+      pxRect(16, -11, 1, 3, "#000000"); // vertical reptile slit pupil
+
+      // Upper Jagged White Dragon Fangs
+      pxRect(19, -6, 2, 2, "#ffffff");
+      pxRect(22, -6, 2, 3, "#ffffff");
+      pxRect(25, -6, 2, 2, "#ffffff");
+
+      // Lower Dragon Jaw (hinges wide open with furnace fire when breathing 10 HP fireballs!)
       if (mouthOpen) {
-        ctx.fillStyle = "#ff6600";
-        ctx.fillRect(hx + dir * 4, hy + 1, 7, 6);
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(hx + dir * 5, hy + 2, 4, 3);
+        // Inner furnace fire glow inside open dragon jaws
+        pxRect(17, -6, 10, 5, "#ff4500");
+        pxRect(19, -5, 8, 3, "#fde047");
+        pxRect(24, -5, 6, 3, "#ffffff"); // fireball ignition spark
+        // Dropped lower jaw + bottom fangs
+        pxRect(14, -2, 12, 4, "#111111");
+        pxRect(15, -1, 10, 2, "#991b1b");
+        pxRect(20, -3, 2, 2, "#ffffff");
+        pxRect(24, -3, 2, 2, "#ffffff");
       } else {
-        ctx.fillStyle = "#ffd700";
-        ctx.fillRect(hx + dir * 4, hy + 3, 5, 2);
+        // Closed lower jaw + smoke puff from nostril
+        pxRect(15, -6, 11, 4, "#111111");
+        pxRect(16, -5, 9, 2, "#991b1b");
+        if (Math.floor(now / 250) % 2 === 0) {
+          pxRect(27, -13, 2, 2, "#cbd5e1");
+        }
       }
 
       // Retro 2-Hit Tsar HP Bar above Flying Dragon Boss
-      const barW = 30;
-      const barX = cx - 15;
-      const barY = cy - 21;
+      const barW = 34;
+      const barX = cx - 17;
+      const barY = cy - 26;
       ctx.fillStyle = "#000";
       ctx.fillRect(barX - 1, barY - 1, barW + 2, 5);
-      ctx.fillStyle = "#500";
+      ctx.fillStyle = "#450a0a";
       ctx.fillRect(barX, barY, barW, 3);
       ctx.fillStyle = "#ff0055";
       ctx.fillRect(
@@ -3045,13 +3249,13 @@ export function startMageGame(
 
       // Retro pixel targeting reticle on Flying Dragon Boss when TSAR is selected
       if (getActiveWeaponMode() === 4) {
-        const pulse = Math.round(Math.sin(Date.now() / 120) * 2);
-        const r = 18 + pulse;
+        const pulse = Math.round(Math.sin(now / 110) * 2);
+        const r = 21 + pulse;
         ctx.fillStyle = "#ff0055";
-        ctx.fillRect(cx - r, cy - 1, 5, 2);
-        ctx.fillRect(cx + r - 5, cy - 1, 5, 2);
-        ctx.fillRect(cx - 1, cy - r, 2, 5);
-        ctx.fillRect(cx - 1, cy + r - 5, 2, 5);
+        ctx.fillRect(cx - r, cy - 1, 6, 2);
+        ctx.fillRect(cx + r - 6, cy - 1, 6, 2);
+        ctx.fillRect(cx - 1, cy - r, 2, 6);
+        ctx.fillRect(cx - 1, cy + r - 6, 2, 6);
       }
 
       ctx.restore();
@@ -3076,6 +3280,7 @@ export function startMageGame(
     this.vel = { x: vel.x, y: vel.y };
     this.damage = damage;
     this.isDragonBreath = isDragonBreath;
+    this.kind = isDragonBreath ? "dragon_fire" : "boss_plasma";
     this.size = isDragonBreath ? 16 : 14;
     this.spawnTime = Date.now();
 
@@ -3138,7 +3343,13 @@ export function startMageGame(
     this.weaponMode = weaponMode;
     this.skinPrimaryColor = skinPrimaryColor;
     this.modeAccentColor = modeAccentColor;
+    this.palette = {
+      ring: skinPrimaryColor,
+      core: modeAccentColor,
+    };
     this.targetPos = targetPos ? { x: targetPos.x, y: targetPos.y } : null;
+    this.targetX = targetPos ? targetPos.x : undefined;
+    this.targetY = targetPos ? targetPos.y : undefined;
     this.damage =
       weaponMode === 4
         ? 10
@@ -4817,27 +5028,25 @@ export function startMageGame(
       }
     }
 
-    // Check Power-Up pickups (1 full minute = 60,000ms duration)
+    // Check Power-Up pickups (1 full minute = 60,000ms duration, stacks & works alongside all other powers!)
     for (let i = powerups.length - 1; i >= 0; i--) {
       const pObj = powerups[i];
       const dx = Math.abs(mage.pos.x - pObj.pos.x);
       const dy = Math.abs(mage.pos.y - pObj.pos.y);
       if (dx < 24 && dy < 24) {
-        activePowerUp = {
-          type: pObj.type,
-          expiresAt: Date.now() + POWERUP_DURATION_MS,
-        };
+        addPowerUpMinutes(pObj.type, 1);
         sound.playPowerUp();
         delete map.data.foreground[pObj.id];
         powerups.splice(i, 1);
+        const remText = formatPowerTimerShort(pObj.type);
         const label =
           pObj.type === "fly"
-            ? "WHITE FLIGHT COIN: FLY FOR 1 MIN!"
+            ? "WHITE FLIGHT COIN: FLY (" + remText + ")!"
             : pObj.type === "magnet"
-              ? "2X COIN COLLECTOR (1 MIN)!"
+              ? "2X COIN COLLECTOR (" + remText + ")!"
               : pObj.type === "rapid"
-                ? "RAPID FIRE + FREE PWR (1 MIN)!"
-                : "ENEMY & LAVA SHIELD (1 MIN)!";
+                ? "RAPID FIRE + FREE PWR (" + remText + ")!"
+                : "ENEMY & LAVA SHIELD (" + remText + ")!";
         toast.makeToast("POWER-UP: " + label, 2200);
       }
     }
@@ -5478,6 +5687,8 @@ export function startMageGame(
   hydrateFromIndexedDB((restored) => {
     coin_counter = restored.coins;
     level = restored.level || 1;
+    health = restored.health || health;
+    mana = restored.mana || mana;
     saveState.unlockedSkins = restored.unlockedSkins;
     saveState.activeSkinCid = restored.activeSkinCid;
     saveState.infiniteUnlocked = restored.infiniteUnlocked;
@@ -5488,6 +5699,13 @@ export function startMageGame(
     saveState.dailyStreak = restored.dailyStreak;
     saveState.weaponMode = restored.weaponMode;
     saveState.shotAmmo = restored.shotAmmo || { 1: 0, 2: 0, 3: 0, 4: 0 };
+    saveState.activePowerUps = restored.activePowerUps || {};
+    if (restored.activePowerUps) {
+      activePowerUps.fly = Number(restored.activePowerUps.fly || 0);
+      activePowerUps.magnet = Number(restored.activePowerUps.magnet || 0);
+      activePowerUps.shield = Number(restored.activePowerUps.shield || 0);
+      activePowerUps.rapid = Number(restored.activePowerUps.rapid || 0);
+    }
     saveState.bossesDefeated = restored.bossesDefeated;
     saveState.secretsFound = restored.secretsFound;
     const sk = getActiveSkin();
